@@ -18,6 +18,7 @@
     "test:watch": "vitest",
     "icons": "node scripts/generate-icons.mjs",
     "dist:linux": "npm run build && electron-builder --linux",
+    "dist:pacman": "npm run build && electron-builder --linux pacman",
     "dist:win": "npm run build && electron-builder --win",
     "dist:all": "npm run build && electron-builder --linux --win"
   },

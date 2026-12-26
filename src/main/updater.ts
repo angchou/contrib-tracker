@@ -6,6 +6,17 @@ import type { UpdateStatus } from '../shared/types';
 export const GITHUB_RELEASES_URL =
   'https://github.com/angchou/contrib-tracker/releases/latest';
 
+function formatUpdateError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  if (raw.includes('latest-linux.yml') || raw.includes('latest.yml')) {
+    return 'Update metadata (latest-linux.yml / latest.yml) is missing in the latest GitHub Release.';
+  }
+  if (raw.includes('404')) {
+    return 'No update metadata found in the latest GitHub Release yet (404).';
+  }
+  return raw.split('\n')[0].slice(0, 180);
+}
+
 export class AppUpdater {
   private status: UpdateStatus = {
     state: 'idle',
@@ -81,7 +92,7 @@ export class AppUpdater {
     autoUpdater.on('error', (err) => {
       this.emit({
         state: 'error',
-        message: err instanceof Error ? err.message : String(err)
+        message: formatUpdateError(err)
       });
     });
 
@@ -108,7 +119,7 @@ export class AppUpdater {
     } catch (err) {
       this.emit({
         state: 'error',
-        message: err instanceof Error ? err.message : String(err)
+        message: formatUpdateError(err)
       });
       return this.getStatus();
     }
