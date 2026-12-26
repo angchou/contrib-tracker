@@ -1,0 +1,641 @@
+import React, { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  ArrowRight,
+  CalendarCheck2,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Flame,
+  Layers,
+  Pencil,
+  Plus,
+  Sparkles,
+  Star,
+  TrendingUp
+} from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import {
+  addDays,
+  buildCombinedDayMatrix,
+  calculateGlobalStats,
+  calculateTrackerStats,
+  getTodayString,
+  isTrackerDueOnDate,
+  isTrackerEnded
+} from '../../../shared/aggregations';
+import { getLevelColor, PALETTES } from '../../../shared/palettes';
+import { entryKey } from '../../../shared/types';
+import type { AppData, DayTask, Tracker } from '../../../shared/types';
+import { CompletionRing, Last14DaysCard } from './DashboardCharts';
+import { ProfileAvatar } from './ProfileAvatar';
+
+interface DashboardViewProps {
+  data: AppData;
+  isDark: boolean;
+  onOpenTracker: (trackerId: string) => void;
+  onOpenDayDrawer: (date: string) => void;
+  onQuickLogToday: (tracker: Tracker) => void;
+  onOpenEntryModal: (tracker: Tracker, date: string) => void;
+  onAddDayTask: (date: string) => void;
+  onEditDayTask: (task: DayTask) => void;
+  onToggleDayTask: (task: DayTask) => Promise<void>;
+}
+
+export const DashboardView: React.FC<DashboardViewProps> = ({
+  data,
+  isDark,
+  onOpenTracker,
+  onOpenDayDrawer,
+  onQuickLogToday,
+  onOpenEntryModal,
+  onAddDayTask,
+  onEditDayTask,
+  onToggleDayTask
+}) => {
+  const { t } = useTranslation();
+  const [year, setYear] = useState<number>(() => new Date().getFullYear());
+  const [hovered, setHovered] = useState<{
+    date: string;
+    done: number;
+    total: number;
+    x: number;
+    y: number;
+  } | null>(null);
+
+  const today = getTodayString();
+  const activeTrackers = useMemo(
+    () => data.trackers.filter((tr) => !tr.archived && !isTrackerEnded(tr, today)),
+    [data.trackers, today]
+  );
+
+  const globalStats = useMemo(
+    () => calculateGlobalStats(data.entries, data.trackers, year, today),
+    [data.entries, data.trackers, year, today]
+  );
+
+  const combinedMatrix = useMemo(
+    () =>
+      buildCombinedDayMatrix(
+        year,
+        data.settings.weekStart,
+        data.entries,
+        data.trackers
+      ),
+    [year, data.settings.weekStart, data.entries, data.trackers]
+  );
+
+  const monthsShort = t('monthsShort', { returnObjects: true }) as string[];
+  const weekdays = t(
+    data.settings.weekStart === 1
+      ? 'weekdaysShortMonFirst'
+      : 'weekdaysShortSunFirst',
+    { returnObjects: true }
+  ) as string[];
+
+  const totalWeeks = Math.max(1, combinedMatrix.weeks.length);
+
+  const todayDayTasks = useMemo(
+    () => (data.dayTasks ?? []).filter((dt) => dt.date === today),
+    [data.dayTasks, today]
+  );
+
+  const dueTrackersToday = useMemo(
+    () => activeTrackers.filter((tr) => isTrackerDueOnDate(tr, today)),
+    [activeTrackers, today]
+  );
+
+  const todayMergedTrackerIds = useMemo(
+    () =>
+      new Set(
+        todayDayTasks
+          .filter((dt) => Boolean(dt.trackerId))
+          .map((dt) => dt.trackerId as string)
+      ),
+    [todayDayTasks]
+  );
+
+  const todayStandaloneTrackers = useMemo(
+    () => dueTrackersToday.filter((tr) => !todayMergedTrackerIds.has(tr.id)),
+    [dueTrackersToday, todayMergedTrackerIds]
+  );
+
+  const todayCombinedTotal = todayStandaloneTrackers.length + todayDayTasks.length;
+  const todayCombinedDone =
+    todayStandaloneTrackers.filter(
+      (tr) => (data.entries[entryKey(tr.id, today)]?.value ?? 0) > 0
+    ).length +
+    todayDayTasks.filter((dt) => {
+      if (dt.completed) return true;
+      if (dt.trackerId) {
+        return (data.entries[entryKey(dt.trackerId, today)]?.value ?? 0) > 0;
+      }
+      return false;
+    }).length;
+
+  const trackerMetrics = useMemo(() => {
+    const completedTrackerDates = new Set<string>();
+    for (const dt of data.dayTasks ?? []) {
+      if (dt.trackerId && dt.completed) {
+        completedTrackerDates.add(entryKey(dt.trackerId, dt.date));
+      }
+    }
+
+    return activeTrackers.map((tr) => {
+      let scheduled = 0;
+      let done = 0;
+      for (let i = 29; i >= 0; i--) {
+        const d = addDays(today, -i);
+        if (isTrackerDueOnDate(tr, d)) {
+          scheduled++;
+          const entry = data.entries[entryKey(tr.id, d)];
+          if (
+            (entry && entry.value > 0) ||
+            completedTrackerDates.has(entryKey(tr.id, d))
+          ) {
+            done++;
+          }
+        }
+      }
+      const pct = scheduled > 0 ? Math.round((done / scheduled) * 100) : 0;
+      const stats = calculateTrackerStats(data.entries, tr, year, today);
+      const todayEntryVal = data.entries[entryKey(tr.id, today)]?.value ?? 0;
+      const hasTrackerTimeToday = todayMergedTrackerIds.has(tr.id);
+      const todayVal =
+        todayEntryVal > 0
+          ? todayEntryVal
+          : completedTrackerDates.has(entryKey(tr.id, today))
+            ? 1
+            : 0;
+      const isDueToday = isTrackerDueOnDate(tr, today);
+      return {
+        tracker: tr,
+        pct,
+        streak: stats.currentStreak,
+        todayVal,
+        isDueToday,
+        hasTrackerTimeToday,
+        swatch: (PALETTES[tr.palette] ?? PALETTES.sage).swatch
+      };
+    });
+  }, [activeTrackers, data.entries, data.dayTasks, todayMergedTrackerIds, today, year]);
+
+  const formatTaskTime = (task: DayTask) => {
+    if (task.allDay || (!task.startTime && !task.endTime)) {
+      return t('dayTask.allDay');
+    }
+    if (task.startTime && task.endTime) {
+      return `${task.startTime}–${task.endTime}`;
+    }
+    return task.startTime || task.endTime || t('dayTask.allDay');
+  };
+
+  return (
+    <div className="flex flex-col gap-3.5 max-w-6xl w-full mx-auto flex-1 min-h-0 overflow-hidden">
+      {/* Row 1: Balanced Hero Banner + Compact KPIs + Today Completion Ring */}
+      <div className="hero-card rounded-2xl px-5 py-3.5 flex items-center justify-between gap-4 shrink-0 animate-card-in">
+        <div className="flex items-center gap-3.5 min-w-0">
+          <ProfileAvatar profile={data.profile} size="md" />
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h1 className="text-lg font-display font-bold truncate">
+                {t('dashboard.greeting', { name: data.profile.displayName })}
+              </h1>
+              <span className="text-[11px] px-2 py-0.5 rounded-full accent-soft-badge font-semibold shrink-0">
+                {data.profile.handle}
+              </span>
+            </div>
+            <p
+              className="text-xs truncate max-w-sm mt-0.5"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              {data.profile.bio}
+            </p>
+          </div>
+        </div>
+
+        {/* Inline KPI Pills + Ring */}
+        <div className="flex items-center gap-3 shrink-0">
+          <div className="hidden sm:flex items-center gap-2">
+            <div className="px-3 py-1.5 rounded-xl elevated-box flex items-center gap-2">
+              <Sparkles className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+              <div>
+                <div className="text-[10px] leading-none" style={{ color: 'var(--text-muted)' }}>
+                  {t('dashboard.kpiActiveDays', { year })}
+                </div>
+                <div className="text-sm font-display font-bold tabular-num mt-0.5 leading-none">
+                  {globalStats.yearActiveDays}
+                </div>
+              </div>
+            </div>
+
+            <div className="px-3 py-1.5 rounded-xl elevated-box flex items-center gap-2">
+              <Flame className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+              <div>
+                <div className="text-[10px] leading-none" style={{ color: 'var(--text-muted)' }}>
+                  {t('dashboard.kpiBestStreak')}
+                </div>
+                <div className="text-sm font-display font-bold tabular-num mt-0.5 leading-none">
+                  {globalStats.bestStreak}d
+                </div>
+              </div>
+            </div>
+
+            <div className="px-3 py-1.5 rounded-xl elevated-box flex items-center gap-2">
+              <Layers className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+              <div>
+                <div className="text-[10px] leading-none" style={{ color: 'var(--text-muted)' }}>
+                  {t('dashboard.kpiTotal', { year })}
+                </div>
+                <div className="text-sm font-display font-bold tabular-num mt-0.5 leading-none">
+                  {globalStats.totalContributionsYear}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <CompletionRing
+            done={todayCombinedDone}
+            total={todayCombinedTotal}
+            label={t('dashboard.todayProgress')}
+            size={48}
+          />
+        </div>
+      </div>
+
+      {/* Row 2: Full-Width Auto-Fitting Combined Activity Heatmap (Zero Horizontal Scroll) */}
+      <div
+        className="surface-card rounded-2xl px-5 py-3.5 shrink-0 animate-card-in"
+        style={{ '--stagger': 2 } as React.CSSProperties}
+      >
+        <div className="flex items-center justify-between gap-2 mb-2.5">
+          <div className="flex items-baseline gap-2 min-w-0">
+            <h2 className="font-display font-bold text-sm truncate">
+              {t('dashboard.combinedHeatmap')}
+            </h2>
+            <span
+              className="text-[11px] hidden md:inline truncate"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              {t('dashboard.combinedHeatmapSub')}
+            </span>
+          </div>
+          <div className="flex items-center elevated-box rounded-lg p-0.5 shrink-0">
+            <button
+              onClick={() => setYear((y) => y - 1)}
+              className="p-1 rounded-md hover:bg-[var(--bg-hover)]"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+            </button>
+            <span className="px-2 text-xs tabular-num font-semibold">
+              {year}
+            </span>
+            <button
+              onClick={() => setYear((y) => y + 1)}
+              className="p-1 rounded-md hover:bg-[var(--bg-hover)]"
+            >
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Fluid width grid that fits 100% at 100%, 125%, and 150% zoom */}
+        <div className="w-full">
+          {/* Month labels aligned by percentage */}
+          <div className="relative h-4 mb-1 ml-7">
+            {combinedMatrix.monthLabels.map((ml) => (
+              <span
+                key={ml.month}
+                className="absolute text-[10px] font-medium"
+                style={{
+                  left: `${(ml.weekIndex / totalWeeks) * 100}%`,
+                  color: 'var(--text-muted)'
+                }}
+              >
+                {monthsShort[ml.month]}
+              </span>
+            ))}
+          </div>
+
+          <div className="flex items-stretch gap-1.5">
+            {/* Weekday labels */}
+            <div
+              className="w-5 shrink-0 grid grid-rows-7 gap-[3px] text-[9px] font-medium select-none"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              {weekdays.map((wd, idx) => (
+                <div key={idx} className="flex items-center justify-end">
+                  {idx % 2 === 0 ? wd : ''}
+                </div>
+              ))}
+            </div>
+
+            {/* 52-53 week responsive columns */}
+            <div
+              className="flex-1 grid gap-[3px]"
+              style={{
+                gridTemplateColumns: `repeat(${totalWeeks}, minmax(0, 1fr))`
+              }}
+            >
+              {combinedMatrix.weeks.map((week, wIdx) => (
+                <div key={wIdx} className="grid grid-rows-7 gap-[3px]">
+                  {week.map((cell) => {
+                    if (!cell.inYear) {
+                      return <div key={cell.date} className="w-full aspect-square" />;
+                    }
+                    const bg = getLevelColor(
+                      data.profile.accentColor,
+                      cell.level,
+                      isDark
+                    );
+                    const isToday = cell.date === today;
+                    return (
+                      <button
+                        key={cell.date}
+                        onClick={() => onOpenDayDrawer(cell.date)}
+                        onMouseEnter={(e) => {
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          setHovered({
+                            date: cell.date,
+                            done: cell.completedTrackers,
+                            total: cell.totalTrackers,
+                            x: rect.left + rect.width / 2,
+                            y: rect.top
+                          });
+                        }}
+                        onMouseLeave={() => setHovered(null)}
+                        className={`w-full aspect-square rounded-[2.5px] transition-transform duration-150 hover:scale-125 ${isToday ? 'animate-today-ring' : ''}`}
+                        style={{
+                          backgroundColor: bg,
+                          boxShadow: isToday
+                            ? '0 0 0 1.5px var(--accent)'
+                            : undefined
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Row 3: 3-Column Bento Grid — shrinks on small screens, capped cleanly on tall screens */}
+      <div className="flex-1 min-h-[210px] max-h-[290px] grid grid-cols-3 gap-3.5 overflow-hidden">
+        {/* Column 1: Last 14 Days Bar Chart */}
+        <div className="min-h-0 h-full">
+          <Last14DaysCard data={data} />
+        </div>
+
+        {/* Column 2: 30-Day Consistency + Quick Check-in */}
+        <div
+          className="surface-card rounded-2xl p-4 flex flex-col min-h-0 h-full animate-card-in"
+          style={{ '--stagger': 5 } as React.CSSProperties}
+        >
+          <div className="flex items-start justify-between gap-2 mb-3 shrink-0">
+            <div className="min-w-0">
+              <h2 className="font-display font-bold text-sm truncate">
+                {t('dashboard.consistency30d')}
+              </h2>
+              <p className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
+                {t('dashboard.quickCheckin')}
+              </p>
+            </div>
+            <span className="icon-chip !w-7 !h-7 shrink-0">
+              <TrendingUp className="w-3.5 h-3.5" />
+            </span>
+          </div>
+
+          <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-0.5">
+            {trackerMetrics.map(({ tracker, pct, streak, todayVal, isDueToday, hasTrackerTimeToday, swatch }) => (
+              <div
+                key={tracker.id}
+                className="p-2.5 rounded-xl elevated-box space-y-1.5"
+              >
+                <div className="flex items-center justify-between gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onOpenTracker(tracker.id)}
+                    className="flex items-center gap-1.5 min-w-0 text-left group"
+                  >
+                    {hasTrackerTimeToday ? (
+                      <Star
+                        className="w-3 h-3 shrink-0"
+                        style={{ color: swatch }}
+                        fill={todayVal > 0 ? swatch : 'none'}
+                      />
+                    ) : (
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: swatch }}
+                      />
+                    )}
+                    <span className="text-xs font-semibold truncate group-hover:underline">
+                      {tracker.name}
+                    </span>
+                    <ArrowRight className="w-3 h-3 opacity-0 group-hover:opacity-70 transition-opacity shrink-0" />
+                  </button>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    <span
+                      className="text-[10px] tabular-num inline-flex items-center gap-0.5"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      <Flame className="w-3 h-3" style={{ color: swatch }} />
+                      {streak}d
+                    </span>
+                    {isDueToday && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => onOpenEntryModal(tracker, today)}
+                          className="p-1 rounded-md hover:bg-[var(--bg-hover)]"
+                          style={{ color: 'var(--text-secondary)' }}
+                          title={t('common.edit')}
+                        >
+                          <Pencil className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onQuickLogToday(tracker)}
+                          className="px-2 py-0.5 rounded-lg text-[11px] tabular-num font-bold border flex items-center gap-0.5 transition-all hover:scale-105 active:scale-95"
+                          style={{
+                            backgroundColor: todayVal > 0 ? swatch : 'transparent',
+                            borderColor: todayVal > 0 ? swatch : 'var(--border-strong)',
+                            color: todayVal > 0 ? '#ffffff' : 'var(--text-primary)'
+                          }}
+                        >
+                          {tracker.mode === 'boolean' ? (
+                            <Check className="w-3 h-3" />
+                          ) : (
+                            <>
+                              <Plus className="w-3 h-3" />
+                              {todayVal}
+                            </>
+                          )}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <div
+                    className="flex-1 h-1.5 rounded-full overflow-hidden"
+                    style={{ backgroundColor: 'var(--bg-surface)' }}
+                  >
+                    <div
+                      className="h-full rounded-full transition-all duration-500"
+                      style={{
+                        width: `${Math.max(pct, pct > 0 ? 4 : 0)}%`,
+                        backgroundColor: swatch
+                      }}
+                    />
+                  </div>
+                  <span
+                    className="text-[10px] tabular-num font-semibold w-8 text-right"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    {pct}%
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Column 3: Today's One-Off Day Tasks */}
+        <div
+          className="surface-card rounded-2xl p-4 flex flex-col min-h-0 h-full animate-card-in"
+          style={{ '--stagger': 6 } as React.CSSProperties}
+        >
+          <div className="flex items-center justify-between gap-2 mb-3 shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <CalendarCheck2
+                className="w-4 h-4 shrink-0"
+                style={{ color: 'var(--accent)' }}
+              />
+              <h2 className="font-display font-bold text-sm truncate">
+                {t('dashboard.todayTasks')}
+              </h2>
+            </div>
+            <button
+              onClick={() => onAddDayTask(today)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold accent-btn shrink-0"
+            >
+              <Plus className="w-3 h-3" />
+              {t('dayTask.addTask')}
+            </button>
+          </div>
+
+          <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-0.5">
+            {todayDayTasks.length === 0 ? (
+              <div
+                className="h-full flex items-center justify-center text-xs text-center px-3"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                {t('dashboard.noTasksToday')}
+              </div>
+            ) : (
+              todayDayTasks.map((task) => {
+                const swatch = (PALETTES[task.palette] ?? PALETTES.sage).swatch;
+                const linkedEntryDone = Boolean(
+                  task.trackerId &&
+                    (data.entries[entryKey(task.trackerId, today)]?.value ?? 0) > 0
+                );
+                const isDone = task.trackerId
+                  ? task.completed || linkedEntryDone
+                  : task.completed;
+                return (
+                  <div
+                    key={task.id}
+                    className="flex items-center justify-between gap-2 p-2.5 rounded-xl elevated-box"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      {task.trackerId ? (
+                        <Star
+                          className="w-3 h-3 shrink-0"
+                          style={{ color: swatch }}
+                          fill={isDone ? swatch : 'none'}
+                        />
+                      ) : (
+                        <span
+                          className="w-2.5 h-2.5 rounded-[2px] rotate-45 shrink-0"
+                          style={{ backgroundColor: swatch }}
+                        />
+                      )}
+                      <div className="min-w-0">
+                        <div
+                          className={`text-xs font-semibold truncate ${
+                            isDone ? 'line-through opacity-60' : ''
+                          }`}
+                        >
+                          {task.title}
+                        </div>
+                        <div
+                          className="text-[10px] inline-flex items-center gap-1 tabular-num"
+                          style={{ color: 'var(--text-secondary)' }}
+                        >
+                          <Clock className="w-2.5 h-2.5" />
+                          {formatTaskTime(task)}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => onToggleDayTask(task)}
+                        className="w-6 h-6 rounded-lg border flex items-center justify-center transition-all hover:scale-105"
+                        style={{
+                          backgroundColor: isDone ? swatch : 'transparent',
+                          borderColor: isDone ? swatch : 'var(--border-strong)',
+                          color: isDone ? '#ffffff' : 'var(--text-muted)'
+                        }}
+                      >
+                        {isDone && <Check className="w-3.5 h-3.5" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onEditDayTask(task)}
+                        className="p-1 rounded-md hover:bg-[var(--bg-hover)]"
+                        style={{ color: 'var(--text-secondary)' }}
+                        title={t('common.edit')}
+                      >
+                        <Pencil className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Tooltip rendered in body portal */}
+      {hovered &&
+        createPortal(
+          <div
+            className="fixed z-50 pointer-events-none px-2.5 py-1.5 rounded-lg text-xs shadow-lg border -translate-x-1/2 -translate-y-full -mt-2 tabular-num"
+            style={{
+              left: hovered.x,
+              top: hovered.y,
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-strong)',
+              color: 'var(--text-primary)'
+            }}
+          >
+            {t('dashboard.combinedTooltip', {
+              date: hovered.date,
+              done: hovered.done,
+              total: hovered.total
+            })}
+          </div>,
+          document.body
+        )}
+    </div>
+  );
+};

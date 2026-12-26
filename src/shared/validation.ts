@@ -1,0 +1,559 @@
+import { isTrackerDueOnDate } from './aggregations';
+import { PALETTE_IDS } from './palettes';
+import { entryKey } from './types';
+import type {
+  AiSettings,
+  AppData,
+  AppSettings,
+  BreakPeriod,
+  ContributionEntry,
+  DayTask,
+  Language,
+  PaletteId,
+  ReminderSettings,
+  Tracker,
+  UserProfile,
+  ZoomLevel
+} from './types';
+
+export const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+export const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+export const ALL_WEEKDAYS = [1, 2, 3, 4, 5, 6, 0];
+
+export function getLocalTodayString(now: Date = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function sanitizeActiveDays(
+  raw: unknown,
+  legacyCadence?: unknown,
+  weekStart: 0 | 1 = 1
+): number[] {
+  if (Array.isArray(raw)) {
+    const clean = Array.from(
+      new Set(
+        raw
+          .map(Number)
+          .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+      )
+    );
+    if (clean.length > 0) return clean;
+  }
+  if (legacyCadence === 'weekly') {
+    return [weekStart === 1 ? 0 : 6];
+  }
+  return [...ALL_WEEKDAYS];
+}
+
+export function createDefaultProfile(lang: Language): UserProfile {
+  return {
+    displayName: lang === 'vi' ? 'Người dùng Local' : 'Local Creator',
+    handle: '@local',
+    bio:
+      lang === 'vi'
+        ? 'Xây dựng thói quen bền bỉ mỗi ngày.'
+        : 'Building consistent habits every single day.',
+    avatarType: 'initials',
+    avatarIcon: 'rocket',
+    accentColor: 'sage'
+  };
+}
+
+export function createDefaultReminder(): ReminderSettings {
+  return {
+    enabled: false,
+    time: '20:00',
+    daysOfWeek: [1, 2, 3, 4, 5, 6, 0],
+    onlyIfIncomplete: true,
+    minimizeToTray: true
+  };
+}
+
+export function createDefaultAiSettings(): AiSettings {
+  return {
+    provider: 'gemini',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    model: 'gemini-3.5-flash-lite'
+  };
+}
+
+export function createDefaultTracker(lang: Language): Tracker {
+  return {
+    id: 'example-task',
+    name: lang === 'vi' ? 'Công việc mẫu' : 'Example Task',
+    description:
+      lang === 'vi'
+        ? 'Công việc mẫu để theo dõi hằng ngày — bạn có thể chỉnh sửa hoặc xoá.'
+        : 'Sample daily tracker — feel free to edit, customize, or delete it.',
+    mode: 'count',
+    activeDays: [...ALL_WEEKDAYS],
+    startDate: getLocalTodayString(),
+    endDate: null,
+    unit: lang === 'vi' ? 'việc' : 'tasks',
+    palette: 'sage',
+    thresholds: { l1: 1, l2: 3, l3: 5, l4: 8 },
+    weeklyTarget: 15,
+    monthlyTarget: 60,
+    createdAt: new Date().toISOString()
+  };
+}
+
+export function createDefaultAppData(lang: Language = 'en'): AppData {
+  return {
+    schemaVersion: 1,
+    profile: createDefaultProfile(lang),
+    settings: {
+      language: lang,
+      theme: 'dark',
+      zoom: 100,
+      showCalendarDots: true,
+      weekStart: 1,
+      activePage: 'dashboard',
+      activeTrackerId: '',
+      defaultView: 'day',
+      storageMode: 'userData',
+      onboardingCompleted: false,
+      reminder: createDefaultReminder(),
+      ai: createDefaultAiSettings()
+    },
+    trackers: [],
+    entries: {},
+    dayTasks: [],
+    breaks: []
+  };
+}
+
+function isPaletteId(v: unknown): v is PaletteId {
+  return typeof v === 'string' && PALETTE_IDS.includes(v as PaletteId);
+}
+
+export function sanitizeOptionalTarget(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const num = Math.round(Number(raw));
+  if (!Number.isFinite(num) || num <= 0) return null;
+  return num;
+}
+
+export function sanitizeThresholds(raw: unknown): {
+  l1: number;
+  l2: number;
+  l3: number;
+  l4: number;
+} {
+  const obj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const l1 = Math.max(1, Math.round(Number(obj.l1) || 1));
+  const l2 = Math.max(l1 + 1, Math.round(Number(obj.l2) || l1 + 2));
+  const l3 = Math.max(l2 + 1, Math.round(Number(obj.l3) || l2 + 2));
+  const l4 = Math.max(l3 + 1, Math.round(Number(obj.l4) || l3 + 3));
+  return { l1, l2, l3, l4 };
+}
+
+export function validateAndNormalizeAppData(raw: unknown): {
+  valid: boolean;
+  data?: AppData;
+  error?: string;
+} {
+  if (!raw || typeof raw !== 'object') {
+    return { valid: false, error: 'Invalid JSON root object' };
+  }
+
+  const obj = raw as Record<string, unknown>;
+  if (!Array.isArray(obj.trackers)) {
+    return { valid: false, error: 'Missing trackers array' };
+  }
+  if (!obj.entries || typeof obj.entries !== 'object') {
+    return { valid: false, error: 'Missing entries map' };
+  }
+
+  const rawSettings = (obj.settings && typeof obj.settings === 'object'
+    ? obj.settings
+    : {}) as Record<string, unknown>;
+
+  const lang: Language = rawSettings.language === 'vi' ? 'vi' : 'en';
+  const normalizedWeekStart: 0 | 1 = rawSettings.weekStart === 0 ? 0 : 1;
+  const defaults = createDefaultAppData(lang);
+
+  const trackers: Tracker[] = [];
+  const seenIds = new Set<string>();
+  for (const item of obj.trackers) {
+    if (!item || typeof item !== 'object') continue;
+    const t = item as Record<string, unknown>;
+    const id = typeof t.id === 'string' && t.id.trim() ? t.id.trim() : '';
+    const name = typeof t.name === 'string' && t.name.trim() ? t.name.trim() : '';
+    if (!id || !name || seenIds.has(id)) continue;
+    seenIds.add(id);
+
+    const createdAt =
+      typeof t.createdAt === 'string' ? t.createdAt : new Date().toISOString();
+    const createdDateFallback = DATE_RE.test(createdAt.slice(0, 10))
+      ? createdAt.slice(0, 10)
+      : getLocalTodayString();
+    const startDate =
+      typeof t.startDate === 'string' && DATE_RE.test(t.startDate)
+        ? t.startDate
+        : createdDateFallback;
+    const endDate =
+      typeof t.endDate === 'string' &&
+      DATE_RE.test(t.endDate) &&
+      t.endDate >= startDate
+        ? t.endDate
+        : null;
+    const pausedRanges = Array.isArray(t.pausedRanges)
+      ? t.pausedRanges
+          .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object'))
+          .map((r) => ({
+            from: typeof r.from === 'string' ? r.from : '',
+            to: typeof r.to === 'string' ? r.to : '',
+            ...(typeof r.breakId === 'string' && r.breakId.trim()
+              ? { breakId: r.breakId.trim() }
+              : {})
+          }))
+          .filter(
+            (r) => DATE_RE.test(r.from) && DATE_RE.test(r.to) && r.from <= r.to
+          )
+      : [];
+
+    trackers.push({
+      id,
+      name,
+      description: typeof t.description === 'string' ? t.description : '',
+      mode: t.mode === 'boolean' ? 'boolean' : 'count',
+      activeDays: sanitizeActiveDays(t.activeDays, t.cadence, normalizedWeekStart),
+      startDate,
+      endDate,
+      pausedRanges,
+      unit: typeof t.unit === 'string' ? t.unit : '',
+      palette: isPaletteId(t.palette) ? t.palette : 'sage',
+      thresholds: sanitizeThresholds(t.thresholds),
+      weeklyTarget:
+        t.weeklyTarget === undefined
+          ? 5
+          : sanitizeOptionalTarget(t.weeklyTarget),
+      monthlyTarget:
+        t.monthlyTarget === undefined
+          ? 20
+          : sanitizeOptionalTarget(t.monthlyTarget),
+      archived: Boolean(t.archived),
+      createdAt
+    });
+  }
+
+  const entries: Record<string, ContributionEntry> = {};
+  for (const [, val] of Object.entries(obj.entries as Record<string, unknown>)) {
+    if (!val || typeof val !== 'object') continue;
+    const e = val as Record<string, unknown>;
+    if (
+      typeof e.trackerId !== 'string' ||
+      typeof e.date !== 'string' ||
+      !DATE_RE.test(e.date)
+    ) {
+      continue;
+    }
+    const numVal = Number(e.value);
+    if (!Number.isFinite(numVal) || numVal < 0) continue;
+    const key = `${e.trackerId}:${e.date}`;
+    entries[key] = {
+      trackerId: e.trackerId,
+      date: e.date,
+      value: numVal,
+      note: typeof e.note === 'string' ? e.note : undefined,
+      updatedAt:
+        typeof e.updatedAt === 'string' ? e.updatedAt : new Date().toISOString()
+    };
+  }
+
+  const rawProfile = (obj.profile && typeof obj.profile === 'object'
+    ? obj.profile
+    : {}) as Record<string, unknown>;
+
+  const profile: UserProfile = {
+    displayName:
+      typeof rawProfile.displayName === 'string' && rawProfile.displayName.trim()
+        ? rawProfile.displayName.trim()
+        : defaults.profile.displayName,
+    handle:
+      typeof rawProfile.handle === 'string' && rawProfile.handle.trim()
+        ? rawProfile.handle.trim()
+        : defaults.profile.handle,
+    bio:
+      typeof rawProfile.bio === 'string'
+        ? rawProfile.bio
+        : defaults.profile.bio,
+    avatarType:
+      rawProfile.avatarType === 'icon' || rawProfile.avatarType === 'emoji'
+        ? 'icon'
+        : rawProfile.avatarType === 'image'
+          ? 'image'
+          : 'initials',
+    avatarIcon:
+      typeof rawProfile.avatarIcon === 'string' && rawProfile.avatarIcon.trim()
+        ? rawProfile.avatarIcon.trim()
+        : 'rocket',
+    avatarImageData:
+      typeof rawProfile.avatarImageData === 'string' &&
+      rawProfile.avatarImageData.startsWith('data:image/')
+        ? rawProfile.avatarImageData
+        : undefined,
+    accentColor: isPaletteId(rawProfile.accentColor)
+      ? rawProfile.accentColor
+      : 'sage'
+  };
+
+  const rawReminder = (rawSettings.reminder && typeof rawSettings.reminder === 'object'
+    ? rawSettings.reminder
+    : {}) as Record<string, unknown>;
+
+  const daysOfWeek = Array.isArray(rawReminder.daysOfWeek)
+    ? rawReminder.daysOfWeek
+        .map(Number)
+        .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+    : [1, 2, 3, 4, 5, 6, 0];
+
+  const reminder: ReminderSettings = {
+    enabled: Boolean(rawReminder.enabled),
+    time:
+      typeof rawReminder.time === 'string' && TIME_RE.test(rawReminder.time)
+        ? rawReminder.time
+        : '20:00',
+    daysOfWeek: daysOfWeek.length > 0 ? Array.from(new Set(daysOfWeek)) : [1, 2, 3, 4, 5, 6, 0],
+    onlyIfIncomplete:
+      rawReminder.onlyIfIncomplete === undefined
+        ? true
+        : Boolean(rawReminder.onlyIfIncomplete),
+    minimizeToTray:
+      rawReminder.minimizeToTray === undefined
+        ? true
+        : Boolean(rawReminder.minimizeToTray),
+    lastNotifiedDate:
+      typeof rawReminder.lastNotifiedDate === 'string' &&
+      DATE_RE.test(rawReminder.lastNotifiedDate)
+        ? rawReminder.lastNotifiedDate
+        : undefined
+  };
+
+  const activeTrackerId =
+    typeof rawSettings.activeTrackerId === 'string' &&
+    trackers.some((t) => t.id === rawSettings.activeTrackerId)
+      ? rawSettings.activeTrackerId
+      : trackers[0]?.id ?? '';
+
+  const zoom: ZoomLevel =
+    rawSettings.zoom === 125 || rawSettings.zoom === 150 ? rawSettings.zoom : 100;
+
+  const rawAi = (rawSettings.ai && typeof rawSettings.ai === 'object'
+    ? rawSettings.ai
+    : {}) as Record<string, unknown>;
+  const aiProvider =
+    rawAi.provider === 'openai-compatible' ? 'openai-compatible' : 'gemini';
+  const defaultAi = createDefaultAiSettings();
+  const ai: AiSettings = {
+    provider: aiProvider,
+    baseUrl:
+      typeof rawAi.baseUrl === 'string' && rawAi.baseUrl.trim()
+        ? rawAi.baseUrl.trim()
+        : aiProvider === 'openai-compatible'
+          ? 'http://localhost:11434/v1'
+          : defaultAi.baseUrl,
+    model:
+      typeof rawAi.model === 'string' &&
+      rawAi.model.trim() &&
+      rawAi.model.trim() !== 'gemini-2.5-flash'
+        ? rawAi.model.trim()
+        : aiProvider === 'openai-compatible'
+          ? 'llama3.2'
+          : defaultAi.model
+  };
+
+  const settings: AppSettings = {
+    language: lang,
+    theme:
+      rawSettings.theme === 'light' ||
+      rawSettings.theme === 'dark' ||
+      rawSettings.theme === 'system'
+        ? rawSettings.theme
+        : 'dark',
+    zoom,
+    showCalendarDots:
+      rawSettings.showCalendarDots === undefined
+        ? true
+        : Boolean(rawSettings.showCalendarDots),
+    weekStart: rawSettings.weekStart === 0 ? 0 : 1,
+    activePage:
+      rawSettings.activePage === 'today' ||
+      rawSettings.activePage === 'calendar' ||
+      rawSettings.activePage === 'tracker' ||
+      rawSettings.activePage === 'settings'
+        ? rawSettings.activePage
+        : 'dashboard',
+    activeTrackerId,
+    defaultView:
+      rawSettings.defaultView === 'week' || rawSettings.defaultView === 'month'
+        ? rawSettings.defaultView
+        : 'day',
+    storageMode: rawSettings.storageMode === 'portable' ? 'portable' : 'userData',
+    onboardingCompleted:
+      rawSettings.onboardingCompleted === undefined
+        ? true
+        : Boolean(rawSettings.onboardingCompleted),
+    reminder,
+    ai
+  };
+
+  const trackerById = new Map(trackers.map((t) => [t.id, t]));
+
+  // Normalize independent BreakPeriods & sync break-sourced pausedRanges onto trackers
+  const breaks: BreakPeriod[] = [];
+  if (Array.isArray(obj.breaks)) {
+    const seenBreakIds = new Set<string>();
+    for (const rawBreak of obj.breaks) {
+      if (!rawBreak || typeof rawBreak !== 'object') continue;
+      const bp = rawBreak as Record<string, unknown>;
+      const id = typeof bp.id === 'string' && bp.id.trim() ? bp.id.trim() : '';
+      const name =
+        typeof bp.name === 'string' && bp.name.trim() ? bp.name.trim() : '';
+      const from =
+        typeof bp.from === 'string' && DATE_RE.test(bp.from) ? bp.from : '';
+      const to =
+        typeof bp.to === 'string' && DATE_RE.test(bp.to) ? bp.to : '';
+      if (!id || !name || !from || !to || from > to || seenBreakIds.has(id)) {
+        continue;
+      }
+      seenBreakIds.add(id);
+      const trackerIds = Array.isArray(bp.trackerIds)
+        ? Array.from(
+            new Set(
+              bp.trackerIds.filter(
+                (tid): tid is string =>
+                  typeof tid === 'string' && trackerById.has(tid)
+              )
+            )
+          )
+        : [];
+      breaks.push({
+        id,
+        name,
+        from,
+        to,
+        trackerIds,
+        note:
+          typeof bp.note === 'string' && bp.note.trim()
+            ? bp.note.trim()
+            : undefined,
+        createdAt:
+          typeof bp.createdAt === 'string'
+            ? bp.createdAt
+            : new Date().toISOString(),
+        updatedAt:
+          typeof bp.updatedAt === 'string'
+            ? bp.updatedAt
+            : new Date().toISOString()
+      });
+    }
+  }
+
+  for (const tr of trackers) {
+    const manualRanges = (tr.pausedRanges ?? []).filter((r) => !r.breakId);
+    const breakRanges = breaks
+      .filter((bp) => bp.trackerIds.includes(tr.id))
+      .map((bp) => ({ from: bp.from, to: bp.to, breakId: bp.id }));
+    tr.pausedRanges = [...manualRanges, ...breakRanges];
+  }
+
+  const dayTasks: DayTask[] = [];
+  const trackerDateIndex = new Map<string, number>();
+  if (Array.isArray(obj.dayTasks)) {
+    const seenTaskIds = new Set<string>();
+    for (const rawTask of obj.dayTasks) {
+      if (!rawTask || typeof rawTask !== 'object') continue;
+      const dt = rawTask as Record<string, unknown>;
+      const id = typeof dt.id === 'string' && dt.id.trim() ? dt.id.trim() : '';
+      const title =
+        typeof dt.title === 'string' && dt.title.trim() ? dt.title.trim() : '';
+      const date =
+        typeof dt.date === 'string' && DATE_RE.test(dt.date) ? dt.date : '';
+      if (!id || !title || !date || seenTaskIds.has(id)) continue;
+      const rawTrackerId =
+        typeof dt.trackerId === 'string' && dt.trackerId.trim()
+          ? dt.trackerId.trim()
+          : undefined;
+      const completed = Boolean(dt.completed);
+      if (rawTrackerId) {
+        const linkedTracker = trackerById.get(rawTrackerId);
+        if (!linkedTracker) continue;
+        const hasLoggedEntry =
+          (entries[entryKey(rawTrackerId, date)]?.value ?? 0) > 0;
+        if (
+          !completed &&
+          !hasLoggedEntry &&
+          !isTrackerDueOnDate(linkedTracker, date)
+        ) {
+          continue;
+        }
+      }
+      seenTaskIds.add(id);
+
+      const startTime =
+        typeof dt.startTime === 'string' && TIME_RE.test(dt.startTime)
+          ? dt.startTime
+          : undefined;
+      const endTime =
+        typeof dt.endTime === 'string' && TIME_RE.test(dt.endTime)
+          ? dt.endTime
+          : undefined;
+      const allDay = dt.allDay === true || (!startTime && !endTime);
+      const normalizedTask: DayTask = {
+        id,
+        date,
+        title,
+        trackerId: rawTrackerId,
+        note:
+          typeof dt.note === 'string' && dt.note.trim()
+            ? dt.note.trim()
+            : undefined,
+        startTime: allDay ? undefined : startTime,
+        endTime: allDay ? undefined : endTime,
+        allDay,
+        completed,
+        palette: isPaletteId(dt.palette) ? dt.palette : 'sage',
+        createdAt:
+          typeof dt.createdAt === 'string'
+            ? dt.createdAt
+            : new Date().toISOString(),
+        updatedAt:
+          typeof dt.updatedAt === 'string'
+            ? dt.updatedAt
+            : new Date().toISOString()
+      };
+
+      if (rawTrackerId) {
+        const tdKey = `${rawTrackerId}:${date}`;
+        const existingIdx = trackerDateIndex.get(tdKey);
+        if (existingIdx !== undefined) {
+          if (normalizedTask.updatedAt >= dayTasks[existingIdx].updatedAt) {
+            dayTasks[existingIdx] = normalizedTask;
+          }
+          continue;
+        }
+        trackerDateIndex.set(tdKey, dayTasks.length);
+      }
+
+      dayTasks.push(normalizedTask);
+    }
+  }
+
+  return {
+    valid: true,
+    data: {
+      schemaVersion: 1,
+      profile,
+      settings,
+      trackers,
+      entries,
+      dayTasks,
+      breaks
+    }
+  };
+}
