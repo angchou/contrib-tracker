@@ -98,10 +98,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   useEffect(() => {
     window.api
-      .getUpdateStatus()
+      .getUpdateStatus?.()
       .then((s) => setUpdateStatus(s))
       .catch(() => {});
-    return window.api.onUpdateStatus((s) => setUpdateStatus(s));
+    return window.api.onUpdateStatus?.((s) => setUpdateStatus(s));
   }, []);
 
   useEffect(() => {
@@ -212,7 +212,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     <div className="w-full pr-14 flex flex-col flex-1 min-h-0 gap-4 overflow-hidden">
       {/* Page Header */}
       <div className="flex items-center justify-between gap-3 shrink-0">
-        <h1 className="font-display font-bold text-2xl">{t('settings.title')}</h1>
+        <div className="flex items-center gap-2.5">
+          <h1 className="font-display font-bold text-2xl">{t('settings.title')}</h1>
+          <span
+            className="text-[11px] font-semibold px-2 py-0.5 rounded-full elevated-box tabular-num"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            v{updateStatus.currentVersion || appInfo?.version || '1.0.0'}
+          </span>
+        </div>
       </div>
 
       {/* Two-column Settings Workspace (zero CLS across tabs) */}
@@ -272,6 +280,87 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <div className="flex-1 min-w-0 overflow-y-auto p-6 space-y-5">
           {tab === 'general' && (
             <>
+              <div className="p-4 rounded-2xl elevated-box space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-sm font-semibold">
+                      {t('settings.updatesTitle')}
+                    </div>
+                    <div
+                      className="text-[11px] tabular-num"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      v{updateStatus.currentVersion || appInfo?.version || '1.0.0'}
+                      {updateStatus.latestVersion &&
+                      updateStatus.latestVersion !== updateStatus.currentVersion
+                        ? ` → v${updateStatus.latestVersion}`
+                        : ''}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {updateStatus.state === 'downloaded' ? (
+                      <button
+                        type="button"
+                        onClick={() => window.api.installUpdate?.()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold accent-btn"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        {t('settings.updateInstall')}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={
+                          updateStatus.state === 'checking' ||
+                          updateStatus.state === 'downloading'
+                        }
+                        onClick={() => window.api.checkForUpdates?.()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold surface-card hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                      >
+                        <RefreshCw
+                          className={`w-3.5 h-3.5 ${
+                            updateStatus.state === 'checking' ? 'animate-spin' : ''
+                          }`}
+                        />
+                        {updateStatus.state === 'checking'
+                          ? t('settings.updateChecking')
+                          : t('settings.updateCheck')}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => window.api.openReleasesPage?.()}
+                      className="p-1.5 rounded-lg surface-card hover:bg-[var(--bg-hover)]"
+                      title="GitHub Releases"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+                {updateStatus.state === 'up-to-date' && (
+                  <div className="text-[11px] text-emerald-500">
+                    {updateStatus.message || t('settings.updateUpToDate')}
+                  </div>
+                )}
+                {updateStatus.state === 'downloading' && (
+                  <div className="text-[11px]" style={{ color: 'var(--accent)' }}>
+                    {t('settings.updateDownloading', {
+                      percent: updateStatus.progress ?? 0
+                    })}
+                  </div>
+                )}
+                {updateStatus.state === 'downloaded' && (
+                  <div className="text-[11px] text-emerald-500">
+                    {t('settings.updateReady')}
+                  </div>
+                )}
+                {updateStatus.state === 'error' && updateStatus.message && (
+                  <div className="text-[11px] text-rose-500 break-words">
+                    {updateStatus.message}
+                  </div>
+                )}
+              </div>
+
               <div className="space-y-2">
                 <label className="text-xs font-semibold block" style={{ color: 'var(--text-secondary)' }}>
                   {t('settings.language')}
@@ -318,7 +407,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       {th.label}
                     </button>
                   ))}
-                </div>
+                </div>sudo pacman -R contrib-tracker
               </div>
 
               <div className="space-y-2">
@@ -367,87 +456,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </button>
                   ))}
                 </div>
-              </div>
-
-              <div className="p-4 rounded-2xl elevated-box space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <div className="text-sm font-semibold">
-                      {t('settings.updatesTitle')}
-                    </div>
-                    <div
-                      className="text-[11px] tabular-num"
-                      style={{ color: 'var(--text-muted)' }}
-                    >
-                      v{updateStatus.currentVersion || appInfo?.version || '1.0.0'}
-                      {updateStatus.latestVersion &&
-                      updateStatus.latestVersion !== updateStatus.currentVersion
-                        ? ` → v${updateStatus.latestVersion}`
-                        : ''}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {updateStatus.state === 'downloaded' ? (
-                      <button
-                        type="button"
-                        onClick={() => window.api.installUpdate()}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold accent-btn"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        {t('settings.updateInstall')}
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={
-                          updateStatus.state === 'checking' ||
-                          updateStatus.state === 'downloading'
-                        }
-                        onClick={() => window.api.checkForUpdates()}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold surface-card hover:bg-[var(--bg-hover)] disabled:opacity-50"
-                      >
-                        <RefreshCw
-                          className={`w-3.5 h-3.5 ${
-                            updateStatus.state === 'checking' ? 'animate-spin' : ''
-                          }`}
-                        />
-                        {updateStatus.state === 'checking'
-                          ? t('settings.updateChecking')
-                          : t('settings.updateCheck')}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => window.api.openReleasesPage()}
-                      className="p-1.5 rounded-lg surface-card hover:bg-[var(--bg-hover)]"
-                      title="GitHub Releases"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-                {updateStatus.state === 'up-to-date' && (
-                  <div className="text-[11px] text-emerald-500">
-                    {updateStatus.message || t('settings.updateUpToDate')}
-                  </div>
-                )}
-                {updateStatus.state === 'downloading' && (
-                  <div className="text-[11px]" style={{ color: 'var(--accent)' }}>
-                    {t('settings.updateDownloading', {
-                      percent: updateStatus.progress ?? 0
-                    })}
-                  </div>
-                )}
-                {updateStatus.state === 'downloaded' && (
-                  <div className="text-[11px] text-emerald-500">
-                    {t('settings.updateReady')}
-                  </div>
-                )}
-                {updateStatus.state === 'error' && updateStatus.message && (
-                  <div className="text-[11px] text-rose-500 break-words">
-                    {updateStatus.message}
-                  </div>
-                )}
               </div>
             </>
           )}
