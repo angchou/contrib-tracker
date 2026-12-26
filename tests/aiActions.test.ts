@@ -676,13 +676,32 @@ describe('AI Configuration Actions', () => {
     // 1. end_tracker
     expect(after.trackers.find((t) => t.id === sql.id)?.endDate).toBe('2026-12-25');
 
-    // 2. resume_tracker preserves Dec 17..Dec 24 gap in pausedRanges
+    // 2. resume_tracker appends a new open activeSegment and keeps Dec 17..Dec 24 inactive
     const resumedGym = after.trackers.find((t) => t.id === gym.id)!;
     expect(resumedGym.endDate).toBeNull();
-    expect(resumedGym.pausedRanges).toContainEqual({
-      from: '2026-12-17',
-      to: '2026-12-24'
-    });
+    expect(resumedGym.activeSegments).toEqual([
+      { from: '2026-12-01', to: '2026-12-16' },
+      { from: '2026-12-25', to: null }
+    ]);
+    expect(isTrackerDueOnDate(resumedGym, '2026-12-18')).toBe(false);
+    expect(isTrackerDueOnDate(resumedGym, '2026-12-25')).toBe(true);
+
+    // Re-ending the resumed tracker closes ONLY the new segment — preserves BOTH rounds!
+    const reEndPlan = sanitizeAiPlan(
+      {
+        summary: 'End Gym again on Dec 30',
+        actions: [{ type: 'end_tracker', trackerId: gym.id, endDate: '2026-12-30' }]
+      },
+      after,
+      '2026-12-30'
+    );
+    const afterReEnd = applyAiActionsToStore(store, reEndPlan.actions);
+    const reEndedGym = afterReEnd.trackers.find((t) => t.id === gym.id)!;
+    expect(reEndedGym.endDate).toBe('2026-12-30');
+    expect(reEndedGym.activeSegments).toEqual([
+      { from: '2026-12-01', to: '2026-12-16' },
+      { from: '2026-12-25', to: '2026-12-30' }
+    ]);
 
     // 3. duplicate_tracker
     const dup = after.trackers.find((t) => t.name === 'SQL Advanced');

@@ -50,7 +50,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="surface-card rounded-2xl w-full max-w-md p-6 space-y-5 animate-modal-in"
+        className="surface-card ui-modal w-full max-w-md space-y-5 animate-modal-in"
         style={taskVars as React.CSSProperties}
         onClick={(e) => e.stopPropagation()}
       >

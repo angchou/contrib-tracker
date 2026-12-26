@@ -69,7 +69,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="surface-card rounded-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-6 space-y-5 animate-modal-in"
+        className="surface-card ui-modal w-full max-w-lg max-h-[90vh] overflow-y-auto space-y-5 animate-modal-in"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between">

@@ -125,8 +125,11 @@ ${JSON.stringify(ctx.recentEntries14Days)}
 Day Tasks lookup (up to 200, upcoming & standalone prioritized):
 ${JSON.stringify(ctx.dayTasksLookup)}
 
-Current breaks:
+Current breaks (multi-segment supported; pauses trackers & prunes uncompleted Tracker Time):
 ${JSON.stringify(ctx.breaks)}
+
+Custom holidays & upcoming 14-day holidays (DISPLAY ONLY — NEVER breaks, NEVER pause trackers!):
+${JSON.stringify({ customHolidays: ctx.customHolidays, holidays14Days: ctx.holidays14Days })}
 
 Pre-computed System Health (exact conflicts, overdue standalone tasks, expiring/ended trackers, 7-day stats):
 ${JSON.stringify(ctx.healthSummary)}
@@ -157,12 +160,16 @@ Return ONLY a valid JSON object matching this exact schema (no markdown, no extr
     // { "type": "clear_completed_tasks", "from"?: "YYYY-MM-DD", "to"?: "YYYY-MM-DD" }
     // 10) delete_day_task (ONLY when user explicitly asks to delete/remove a day task or skip a tracker on specific dates; for tracker-linked tasks, also pauses/hides the tracker on those dates in Overall Calendar):
     // { "type": "delete_day_task", "taskId"?: "existing-id", "date"?: "YYYY-MM-DD", "from"?: "YYYY-MM-DD", "to"?: "YYYY-MM-DD", "title"?: "string", "trackerId"?: "optional-id" }
-    // 11) create_break:
-    // { "type": "create_break", "name": "string", "from": "YYYY-MM-DD", "to": "YYYY-MM-DD", "trackerIds": ["id1"] | "all", "note": "optional" }
-    // 12) update_break (add/remove trackers from an existing break — auto-removes uncompleted Tracker Time on those days!):
-    // { "type": "update_break", "breakId": "existing-break-id", "patch": { "name"?, "from"?, "to"?, "trackerIds"?, "addTrackerIds"?: ["id1"], "removeTrackerIds"?: ["id2"], "note"? } }
+    // 11) create_break (supports single from/to OR multiple segments: [{from, to, label?}]):
+    // { "type": "create_break", "name": "string", "from": "YYYY-MM-DD", "to": "YYYY-MM-DD", "segments"?: [{ "from": "YYYY-MM-DD", "to": "YYYY-MM-DD", "label"?: "string" }], "trackerIds": ["id1"] | "all", "note": "optional" }
+    // 12) update_break (add/remove trackers or edit segments on an existing break — auto-removes uncompleted Tracker Time on those days!):
+    // { "type": "update_break", "breakId": "existing-break-id", "patch": { "name"?, "from"?, "to"?, "segments"?: [{ "from": "YYYY-MM-DD", "to": "YYYY-MM-DD", "label"?: "string" }], "trackerIds"?, "addTrackerIds"?: ["id1"], "removeTrackerIds"?: ["id2"], "note"? } }
     // 13) delete_break (cancel/remove an existing break):
     // { "type": "delete_break", "breakId"?: "existing-break-id", "breakName"?: "string" }
+    // 13b) create_holiday (display-only user holiday; NOT a break — never pauses trackers!):
+    // { "type": "create_holiday", "name": "string", "date": "YYYY-MM-DD", "annual"?: boolean, "note"?: "string" }
+    // 13c) delete_holiday (remove a custom user holiday):
+    // { "type": "delete_holiday", "holidayId"?: "existing-id", "holidayName"?: "string" }
     // 14) log_entry (check-in or record progress for a tracker on a date; boolean uses value=1, count uses numeric value):
     // { "type": "log_entry", "trackerId": "existing-id", "date": "YYYY-MM-DD", "value": number, "note"?: "string" }
     // 15) batch_log_entries (log multiple dates/trackers at once, e.g. catch-up or check-in all today):

@@ -1,7 +1,12 @@
 import { getAggregatedLevel, getCombinedDayLevel, getContributionLevel } from './levels';
 import type { ContributionLevel } from './levels';
 import { entryKey } from './types';
-import type { ContributionEntry, Tracker, WeekStart } from './types';
+import type {
+  ContributionEntry,
+  Tracker,
+  TrackerSegment,
+  WeekStart
+} from './types';
 
 export function formatLocalDate(date: Date): string {
   const y = date.getFullYear();
@@ -39,16 +44,125 @@ export function endOfWeek(date: Date, weekStart: WeekStart): Date {
   return start;
 }
 
+/**
+ * Returns explicit active date segments for a Tracker.
+ * Backward-compatible: if `activeSegments` is not set, derives segments from
+ * `startDate`, `endDate`, and legacy manual (non-break) `pausedRanges`.
+ */
+export function getTrackerActiveSegments(tracker: Tracker): TrackerSegment[] {
+  if (tracker.activeSegments && tracker.activeSegments.length > 0) {
+    return tracker.activeSegments;
+  }
+  const start = tracker.startDate;
+  const end = tracker.endDate ?? null;
+  const manualGaps = (tracker.pausedRanges ?? [])
+    .filter((r) => !r.breakId && r.from <= r.to)
+    .sort((a, b) => a.from.localeCompare(b.from));
+
+  if (manualGaps.length === 0) {
+    return [{ from: start, to: end }];
+  }
+
+  const segs: TrackerSegment[] = [];
+  let cursor = start;
+  for (const gap of manualGaps) {
+    if (gap.to < cursor) continue;
+    if (end && gap.from > end) break;
+    if (gap.from > cursor) {
+      const segEnd = addDays(gap.from, -1);
+      segs.push({ from: cursor, to: end && segEnd > end ? end : segEnd });
+    }
+    cursor = addDays(gap.to, 1);
+  }
+  if (!end || cursor <= end) {
+    segs.push({ from: cursor, to: end });
+  }
+  return segs.length > 0 ? segs : [{ from: start, to: end }];
+}
+
+export function computeTrackerDateBounds(segments: TrackerSegment[]): {
+  startDate: string;
+  endDate: string | null;
+} {
+  const sorted = [...segments].sort((a, b) => a.from.localeCompare(b.from));
+  const startDate = sorted[0].from;
+  if (sorted.some((s) => s.to === null)) {
+    return { startDate, endDate: null };
+  }
+  const maxTo = sorted.reduce(
+    (acc, s) => (s.to && s.to > acc ? s.to : acc),
+    sorted[0].to!
+  );
+  return { startDate, endDate: maxTo };
+}
+
+export function closeTrackerOnDate(
+  tracker: Tracker,
+  endDate: string
+): Tracker {
+  const segs = getTrackerActiveSegments(tracker).map((s) => ({ ...s }));
+  const nextSegs: TrackerSegment[] = [];
+  for (const seg of segs) {
+    if (seg.to === null) {
+      if (endDate >= seg.from) {
+        nextSegs.push({ ...seg, to: endDate });
+      } else {
+        // Closing before a future open segment started -> drop the unstarted open segment
+        continue;
+      }
+    } else if (seg.to > endDate && seg.from <= endDate) {
+      nextSegs.push({ ...seg, to: endDate });
+    } else if (seg.from <= endDate) {
+      nextSegs.push(seg);
+    }
+  }
+  const finalSegs =
+    nextSegs.length > 0 ? nextSegs : [{ from: tracker.startDate, to: endDate }];
+  const bounds = computeTrackerDateBounds(finalSegs);
+  return {
+    ...tracker,
+    activeSegments: finalSegs,
+    startDate: bounds.startDate,
+    endDate: bounds.endDate
+  };
+}
+
+export function resumeTrackerOnDate(
+  tracker: Tracker,
+  resumeDate: string,
+  newEndDate: string | null = null
+): Tracker {
+  const existingSegs = getTrackerActiveSegments(tracker).map((s) => ({ ...s }));
+  const alreadyOpen = existingSegs.some((s) => s.to === null);
+  const nextSegs: TrackerSegment[] = alreadyOpen
+    ? existingSegs
+    : [...existingSegs, { from: resumeDate, to: newEndDate }];
+  const sorted = nextSegs.sort((a, b) => a.from.localeCompare(b.from));
+  const bounds = computeTrackerDateBounds(sorted);
+  return {
+    ...tracker,
+    activeSegments: sorted,
+    startDate: bounds.startDate,
+    endDate: bounds.endDate
+  };
+}
+
 export function isTrackerEnded(
   tracker: Tracker,
   todayStr: string = getTodayString()
 ): boolean {
-  return Boolean(tracker.endDate && tracker.endDate < todayStr);
+  const segs = getTrackerActiveSegments(tracker);
+  if (segs.some((s) => s.to === null)) return false;
+  const { endDate } = computeTrackerDateBounds(segs);
+  return Boolean(endDate && endDate < todayStr);
 }
 
 export function isTrackerActiveOnDate(tracker: Tracker, dateStr: string): boolean {
-  if (tracker.startDate && dateStr < tracker.startDate) return false;
-  if (tracker.endDate && dateStr > tracker.endDate) return false;
+  const segs = getTrackerActiveSegments(tracker);
+  const inAnySeg = segs.some(
+    (s) => dateStr >= s.from && (s.to === null || dateStr <= s.to)
+  );
+  if (!inAnySeg) return false;
   if (tracker.pausedRanges && tracker.pausedRanges.length > 0) {
     for (const r of tracker.pausedRanges) {
       if (dateStr >= r.from && dateStr <= r.to) return false;

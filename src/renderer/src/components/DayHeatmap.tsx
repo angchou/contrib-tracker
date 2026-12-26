@@ -58,7 +58,7 @@ export const DayHeatmap: React.FC<DayHeatmapProps> = ({
   };
 
   return (
-    <div className="surface-card rounded-2xl p-5 relative">
+    <div className="surface-card ui-card relative">
       <div className="overflow-x-auto pb-2">
         <div className="inline-block min-w-max">
           {/* Month labels row */}
@@ -80,7 +80,7 @@ export const DayHeatmap: React.FC<DayHeatmapProps> = ({
           <div className="flex">
             {/* Weekday labels */}
             <div
-              className="flex flex-col mr-2 text-[10px] font-medium select-none"
+              className="flex flex-col mr-2 ui-micro font-medium select-none"
               style={{ gap, color: 'var(--text-muted)', width: 24 }}
             >
               {weekdays.map((wd, idx) => (

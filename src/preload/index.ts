@@ -1,5 +1,10 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { AppData, ElectronApi, UpdateStatus } from '../shared/types';
+import type {
+  AppData,
+  ElectronApi,
+  TaskNotificationPayload,
+  UpdateStatus
+} from '../shared/types';
 
 const api: ElectronApi = {
   getData: () => ipcRenderer.invoke('app:getData'),
@@ -20,6 +25,9 @@ const api: ElectronApi = {
   createBreak: (input) => ipcRenderer.invoke('app:createBreak', input),
   updateBreak: (bp) => ipcRenderer.invoke('app:updateBreak', bp),
   deleteBreak: (breakId) => ipcRenderer.invoke('app:deleteBreak', breakId),
+  createCustomHoliday: (input) => ipcRenderer.invoke('app:createCustomHoliday', input),
+  updateCustomHoliday: (hol) => ipcRenderer.invoke('app:updateCustomHoliday', hol),
+  deleteCustomHoliday: (holidayId) => ipcRenderer.invoke('app:deleteCustomHoliday', holidayId),
   getAiKeyStatus: () => ipcRenderer.invoke('app:getAiKeyStatus'),
   setAiApiKey: (apiKey) => ipcRenderer.invoke('app:setAiApiKey', apiKey),
   aiTestConnection: () => ipcRenderer.invoke('app:aiTestConnection'),
@@ -32,6 +40,13 @@ const api: ElectronApi = {
   exportCsv: (trackerId) => ipcRenderer.invoke('app:exportCsv', trackerId),
   pickIcsFile: () => ipcRenderer.invoke('app:pickIcsFile'),
   openDataFolder: () => ipcRenderer.invoke('app:openDataFolder'),
+  pickCustomSoundFile: () => ipcRenderer.invoke('app:pickCustomSoundFile'),
+  readCustomSoundFile: (filePath) =>
+    ipcRenderer.invoke('app:readCustomSoundFile', filePath),
+  clearCustomSoundFile: (filePath) =>
+    ipcRenderer.invoke('app:clearCustomSoundFile', filePath),
+  snoozeTaskNotification: (taskId, minutes) =>
+    ipcRenderer.invoke('app:snoozeTaskNotification', taskId, minutes),
   getUpdateStatus: () => ipcRenderer.invoke('app:getUpdateStatus'),
   checkForUpdates: () => ipcRenderer.invoke('app:checkForUpdates'),
   installUpdate: () => ipcRenderer.invoke('app:installUpdate'),
@@ -46,6 +61,20 @@ const api: ElectronApi = {
     ipcRenderer.on('app:updateStatus', listener);
     return () => {
       ipcRenderer.removeListener('app:updateStatus', listener);
+    };
+  },
+  onTaskNotification: (
+    callback: (payload: TaskNotificationPayload) => void
+  ) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      payload: TaskNotificationPayload
+    ) => {
+      callback(payload);
+    };
+    ipcRenderer.on('app:taskNotification', listener);
+    return () => {
+      ipcRenderer.removeListener('app:taskNotification', listener);
     };
   },
   onDataChanged: (callback: (data: AppData) => void) => {

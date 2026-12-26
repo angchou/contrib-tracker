@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   ArrowRight,
   CalendarCheck2,
+  CalendarOff,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -13,6 +14,7 @@ import {
   Plus,
   Sparkles,
   Star,
+  Target,
   TrendingUp
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -25,10 +27,11 @@ import {
   isTrackerDueOnDate,
   isTrackerEnded
 } from '../../../shared/aggregations';
+import { isDateInBreak } from '../../../shared/holidays';
 import { getLevelColor, PALETTES } from '../../../shared/palettes';
 import { entryKey } from '../../../shared/types';
 import type { AppData, DayTask, Tracker } from '../../../shared/types';
-import { CompletionRing, Last14DaysCard } from './DashboardCharts';
+import { CompletionRing, DashboardInsightsCard } from './DashboardCharts';
 import { ProfileAvatar } from './ProfileAvatar';
 
 interface DashboardViewProps {
@@ -97,9 +100,68 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const totalWeeks = Math.max(1, combinedMatrix.weeks.length);
 
   const todayDayTasks = useMemo(
-    () => (data.dayTasks ?? []).filter((dt) => dt.date === today),
+    () =>
+      (data.dayTasks ?? [])
+        .filter((dt) => dt.date === today)
+        .sort((a, b) => {
+          if (a.allDay !== b.allDay) return a.allDay ? -1 : 1;
+          return (a.startTime ?? '').localeCompare(b.startTime ?? '');
+        }),
     [data.dayTasks, today]
   );
+
+  const activeBreaksToday = useMemo(
+    () => (data.breaks ?? []).filter((b) => isDateInBreak(b, today)),
+    [data.breaks, today]
+  );
+
+  const expiringSoonCount = useMemo(() => {
+    const horizon = addDays(today, 7);
+    return activeTrackers.filter(
+      (tr) => tr.endDate && tr.endDate >= today && tr.endDate <= horizon
+    ).length;
+  }, [activeTrackers, today]);
+
+  const weekRatePct = useMemo(() => {
+    const completedTrackerDates = new Set<string>();
+    for (const dt of data.dayTasks ?? []) {
+      if (dt.trackerId && dt.completed) {
+        completedTrackerDates.add(entryKey(dt.trackerId, dt.date));
+      }
+    }
+    let due = 0;
+    let done = 0;
+    for (let i = 0; i < 7; i++) {
+      const d = addDays(today, -i);
+      for (const tr of activeTrackers) {
+        if (!isTrackerDueOnDate(tr, d)) continue;
+        due++;
+        const entry = data.entries[entryKey(tr.id, d)];
+        if (
+          (entry && entry.value > 0) ||
+          completedTrackerDates.has(entryKey(tr.id, d))
+        ) {
+          done++;
+        }
+      }
+    }
+    return due > 0 ? Math.round((done / due) * 100) : 0;
+  }, [activeTrackers, data.entries, data.dayTasks, today]);
+
+  const nextUpTaskId = useMemo(() => {
+    const now = new Date();
+    const nowHhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const pendingTimed = todayDayTasks.find((task) => {
+      const linkedDone = Boolean(
+        task.trackerId &&
+          (data.entries[entryKey(task.trackerId, today)]?.value ?? 0) > 0
+      );
+      const isDone = task.trackerId ? task.completed || linkedDone : task.completed;
+      if (isDone || task.allDay) return false;
+      return !task.endTime || task.endTime >= nowHhmm;
+    });
+    return pendingTimed?.id ?? null;
+  }, [todayDayTasks, data.entries, today]);
 
   const dueTrackersToday = useMemo(
     () => activeTrackers.filter((tr) => isTrackerDueOnDate(tr, today)),
@@ -194,7 +256,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   return (
     <div className="flex flex-col gap-3.5 max-w-6xl w-full mx-auto flex-1 min-h-0 overflow-hidden">
       {/* Row 1: Balanced Hero Banner + Compact KPIs + Today Completion Ring */}
-      <div className="hero-card rounded-2xl px-5 py-3.5 flex items-center justify-between gap-4 shrink-0 animate-card-in">
+      <div className="hero-card ui-card flex items-center justify-between gap-4 shrink-0 animate-card-in">
         <div className="flex items-center gap-3.5 min-w-0">
           <ProfileAvatar profile={data.profile} size="md" />
           <div className="min-w-0">
@@ -221,7 +283,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="px-3 py-1.5 rounded-xl elevated-box flex items-center gap-2">
               <Sparkles className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
               <div>
-                <div className="text-[10px] leading-none" style={{ color: 'var(--text-muted)' }}>
+                <div className="ui-meta leading-none" style={{ color: 'var(--text-muted)' }}>
                   {t('dashboard.kpiActiveDays', { year })}
                 </div>
                 <div className="text-sm font-display font-bold tabular-num mt-0.5 leading-none">
@@ -233,22 +295,34 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="px-3 py-1.5 rounded-xl elevated-box flex items-center gap-2">
               <Flame className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
               <div>
-                <div className="text-[10px] leading-none" style={{ color: 'var(--text-muted)' }}>
+                <div className="ui-meta leading-none" style={{ color: 'var(--text-muted)' }}>
                   {t('dashboard.kpiBestStreak')}
                 </div>
-                <div className="text-sm font-display font-bold tabular-num mt-0.5 leading-none">
+                <div className="ui-card-title font-display font-bold tabular-num mt-0.5 leading-none">
                   {globalStats.bestStreak}d
                 </div>
               </div>
             </div>
 
             <div className="px-3 py-1.5 rounded-xl elevated-box flex items-center gap-2">
+              <Target className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+              <div>
+                <div className="ui-meta leading-none" style={{ color: 'var(--text-muted)' }}>
+                  {t('dashboard.kpiWeekRate')}
+                </div>
+                <div className="ui-card-title font-display font-bold tabular-num mt-0.5 leading-none">
+                  {weekRatePct}%
+                </div>
+              </div>
+            </div>
+
+            <div className="hidden lg:flex px-3 py-1.5 rounded-xl elevated-box items-center gap-2">
               <Layers className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
               <div>
-                <div className="text-[10px] leading-none" style={{ color: 'var(--text-muted)' }}>
+                <div className="ui-meta leading-none" style={{ color: 'var(--text-muted)' }}>
                   {t('dashboard.kpiTotal', { year })}
                 </div>
-                <div className="text-sm font-display font-bold tabular-num mt-0.5 leading-none">
+                <div className="ui-card-title font-display font-bold tabular-num mt-0.5 leading-none">
                   {globalStats.totalContributionsYear}
                 </div>
               </div>
@@ -270,12 +344,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         style={{ '--stagger': 2 } as React.CSSProperties}
       >
         <div className="flex items-center justify-between gap-2 mb-2.5">
-          <div className="flex items-baseline gap-2 min-w-0">
-            <h2 className="font-display font-bold text-sm truncate">
+          <div className="flex items-center gap-2 min-w-0">
+            <h2 className="font-display font-bold ui-card-title truncate">
               {t('dashboard.combinedHeatmap')}
             </h2>
+            {activeBreaksToday.length > 0 && (
+              <span
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full ui-meta font-semibold shrink-0"
+                style={{
+                  backgroundColor: 'rgba(245, 158, 11, 0.14)',
+                  color: '#f59e0b'
+                }}
+              >
+                <CalendarOff className="w-3 h-3" />
+                {activeBreaksToday[0].name}
+              </span>
+            )}
             <span
-              className="text-[11px] hidden md:inline truncate"
+              className="ui-meta hidden md:inline truncate"
               style={{ color: 'var(--text-muted)' }}
             >
               {t('dashboard.combinedHeatmapSub')}
@@ -307,7 +393,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {combinedMatrix.monthLabels.map((ml) => (
               <span
                 key={ml.month}
-                className="absolute text-[10px] font-medium"
+                className="absolute ui-micro font-medium"
                 style={{
                   left: `${(ml.weekIndex / totalWeeks) * 100}%`,
                   color: 'var(--text-muted)'
@@ -321,7 +407,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="flex items-stretch gap-1.5">
             {/* Weekday labels */}
             <div
-              className="w-5 shrink-0 grid grid-rows-7 gap-[3px] text-[9px] font-medium select-none"
+              className="w-5 shrink-0 grid grid-rows-7 gap-[3px] ui-micro font-medium select-none"
               style={{ color: 'var(--text-muted)' }}
             >
               {weekdays.map((wd, idx) => (
@@ -384,14 +470,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* Row 3: 3-Column Bento Grid — shrinks on small screens, capped cleanly on tall screens */}
       <div className="flex-1 min-h-[210px] max-h-[290px] grid grid-cols-3 gap-3.5 overflow-hidden">
-        {/* Column 1: Last 14 Days Bar Chart */}
+        {/* Column 1: 2-Tab Insights Chart (14-Day Trend / Weekday Consistency) */}
         <div className="min-h-0 h-full">
-          <Last14DaysCard data={data} />
+          <DashboardInsightsCard data={data} />
         </div>
 
         {/* Column 2: 30-Day Consistency + Quick Check-in */}
         <div
-          className="surface-card rounded-2xl p-4 flex flex-col min-h-0 h-full animate-card-in"
+          className="surface-card ui-card flex flex-col min-h-0 h-full animate-card-in"
           style={{ '--stagger': 5 } as React.CSSProperties}
         >
           <div className="flex items-start justify-between gap-2 mb-3 shrink-0">
@@ -440,7 +526,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
                   <div className="flex items-center gap-1 shrink-0">
                     <span
-                      className="text-[10px] tabular-num inline-flex items-center gap-0.5"
+                      className="ui-meta tabular-num inline-flex items-center gap-0.5"
                       style={{ color: 'var(--text-secondary)' }}
                     >
                       <Flame className="w-3 h-3" style={{ color: swatch }} />
@@ -495,7 +581,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     />
                   </div>
                   <span
-                    className="text-[10px] tabular-num font-semibold w-8 text-right"
+                    className="ui-meta tabular-num font-semibold w-8 text-right"
                     style={{ color: 'var(--text-muted)' }}
                   >
                     {pct}%
@@ -508,7 +594,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
         {/* Column 3: Today's One-Off Day Tasks */}
         <div
-          className="surface-card rounded-2xl p-4 flex flex-col min-h-0 h-full animate-card-in"
+          className="surface-card ui-card flex flex-col min-h-0 h-full animate-card-in"
           style={{ '--stagger': 6 } as React.CSSProperties}
         >
           <div className="flex items-center justify-between gap-2 mb-3 shrink-0">
@@ -530,10 +616,32 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </button>
           </div>
 
+          {(activeBreaksToday.length > 0 || expiringSoonCount > 0) && (
+            <div className="flex flex-wrap items-center gap-1.5 mb-2 shrink-0">
+              {activeBreaksToday.length > 0 && (
+                <span
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg ui-meta font-semibold"
+                  style={{
+                    backgroundColor: 'rgba(245, 158, 11, 0.14)',
+                    color: '#f59e0b'
+                  }}
+                >
+                  <CalendarOff className="w-3 h-3" />
+                  {t('dashboard.activeBreak', { name: activeBreaksToday[0].name })}
+                </span>
+              )}
+              {expiringSoonCount > 0 && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg ui-meta font-semibold accent-soft-badge">
+                  {t('dashboard.expiringSoon', { count: expiringSoonCount })}
+                </span>
+              )}
+            </div>
+          )}
+
           <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-0.5">
             {todayDayTasks.length === 0 ? (
               <div
-                className="h-full flex items-center justify-center text-xs text-center px-3"
+                className="h-full flex items-center justify-center ui-label text-center px-3"
                 style={{ color: 'var(--text-muted)' }}
               >
                 {t('dashboard.noTasksToday')}
@@ -548,10 +656,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 const isDone = task.trackerId
                   ? task.completed || linkedEntryDone
                   : task.completed;
+                const isNextUp = task.id === nextUpTaskId;
                 return (
                   <div
                     key={task.id}
                     className="flex items-center justify-between gap-2 p-2.5 rounded-xl elevated-box"
+                    style={
+                      isNextUp
+                        ? { borderColor: 'var(--accent-border)' }
+                        : undefined
+                    }
                   >
                     <div className="flex items-center gap-2 min-w-0">
                       {task.trackerId ? (
@@ -567,15 +681,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         />
                       )}
                       <div className="min-w-0">
-                        <div
-                          className={`text-xs font-semibold truncate ${
-                            isDone ? 'line-through opacity-60' : ''
-                          }`}
-                        >
-                          {task.title}
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className={`ui-label font-semibold truncate ${
+                              isDone ? 'line-through opacity-60' : ''
+                            }`}
+                          >
+                            {task.title}
+                          </span>
+                          {isNextUp && (
+                            <span className="ui-meta font-semibold px-1.5 py-0.5 rounded accent-soft-badge shrink-0 leading-none">
+                              {t('dashboard.nextUp')}
+                            </span>
+                          )}
                         </div>
                         <div
-                          className="text-[10px] inline-flex items-center gap-1 tabular-num"
+                          className="ui-meta inline-flex items-center gap-1 tabular-num"
                           style={{ color: 'var(--text-secondary)' }}
                         >
                           <Clock className="w-2.5 h-2.5" />

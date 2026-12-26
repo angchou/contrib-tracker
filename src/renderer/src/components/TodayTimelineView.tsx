@@ -1,11 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
+  ArrowRight,
+  Bell,
+  BellOff,
   CalendarOff,
   Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
+  Pencil,
   Plus,
-  Star
+  Sparkles,
+  Star,
+  Trash2
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -17,13 +25,17 @@ import {
   parseLocalDate,
   startOfWeek
 } from '../../../shared/aggregations';
+import { getHolidaysOnDate, isDateInBreak } from '../../../shared/holidays';
 import { PALETTES } from '../../../shared/palettes';
 import { entryKey } from '../../../shared/types';
 import type { AppData, DayTask, Tracker } from '../../../shared/types';
+import { DatePicker } from './ui/DatePicker';
 
 interface TodayTimelineViewProps {
   data: AppData;
   selectedDate: string;
+  highlightedDate?: string | null;
+  onClearHighlight?: () => void;
   onChangeDate: (date: string) => void;
   onAddDayTask: (date: string, startTime?: string, endTime?: string) => void;
   onEditDayTask: (task: DayTask) => void;
@@ -32,6 +44,7 @@ interface TodayTimelineViewProps {
     input: Omit<DayTask, 'id' | 'createdAt' | 'updatedAt'>
   ) => Promise<void>;
   onUpdateDayTask: (task: DayTask) => Promise<void>;
+  onDeleteDayTask?: (taskId: string) => Promise<void>;
   onUpsertEntry: (
     trackerId: string,
     date: string,
@@ -43,7 +56,8 @@ interface TodayTimelineViewProps {
 
 const HOURS = Array.from({ length: 24 }, (_, i) => i);
 const TOTAL_MINUTES = 24 * 60;
-const SNAP = 30;
+const SNAP_OPTIONS = [5, 10, 15, 20, 30, 45, 60] as const;
+const DEFAULT_SNAP_INDEX = 4; // 30 minutes
 
 function timeToMinutes(timeStr?: string): number | null {
   if (!timeStr) return null;
@@ -59,12 +73,21 @@ function minutesToTime(totalMin: number): string {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
-function snapTo30(totalMin: number, mode: 'floor' | 'round' = 'floor'): number {
+function snapToStep(
+  totalMin: number,
+  step: number,
+  mode: 'floor' | 'round' = 'floor'
+): number {
   const snapped =
     mode === 'floor'
-      ? Math.floor(totalMin / SNAP) * SNAP
-      : Math.round(totalMin / SNAP) * SNAP;
+      ? Math.floor(totalMin / step) * step
+      : Math.round(totalMin / step) * step;
   return Math.max(0, Math.min(TOTAL_MINUTES, snapped));
+}
+
+function formatSnapUnit(minutes: number, isVi: boolean): string {
+  if (minutes === 60) return isVi ? '1 giờ' : '1 hour';
+  return isVi ? `${minutes}p` : `${minutes}m`;
 }
 
 function getTaskBounds(task: DayTask): { startMin: number; endMin: number } {
@@ -142,14 +165,57 @@ type EventDragState = {
 export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
   data,
   selectedDate,
+  highlightedDate,
+  onClearHighlight,
   onChangeDate,
   onAddDayTask,
   onEditDayTask,
   onToggleDayTask,
   onCreateDayTask,
-  onUpdateDayTask
+  onUpdateDayTask,
+  onDeleteDayTask
 }) => {
   const { t, i18n } = useTranslation();
+  const [contextMenu, setContextMenu] = useState<{
+    task: DayTask;
+    x: number;
+    y: number;
+  } | null>(null);
+  const contextMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const onDown = (e: MouseEvent) => {
+      if (contextMenuRef.current?.contains(e.target as Node)) return;
+      setContextMenu(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setContextMenu(null);
+      }
+    };
+    const onScroll = () => setContextMenu(null);
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('scroll', onScroll, true);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', onScroll, true);
+    };
+  }, [contextMenu]);
+
+  const openTaskContextMenu = (e: React.MouseEvent, task: DayTask) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const menuW = 210;
+    const menuH = 240;
+    const margin = 8;
+    const x = Math.min(Math.max(margin, e.clientX), window.innerWidth - menuW - margin);
+    const y = Math.min(Math.max(margin, e.clientY), window.innerHeight - menuH - margin);
+    setContextMenu({ task, x, y });
+  };
   const today = getTodayString();
   const [nowMinutes, setNowMinutes] = useState<number>(() => {
     const d = new Date();
@@ -157,6 +223,69 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
   });
 
   const weekGridRef = useRef<HTMLDivElement | null>(null);
+  const scheduleContainerRef = useRef<HTMLDivElement | null>(null);
+  const [snapIndex, setSnapIndex] = useState<number>(DEFAULT_SNAP_INDEX);
+  const [snapHudVisible, setSnapHudVisible] = useState(false);
+  const [snapHudPos, setSnapHudPos] = useState<{ x: number; y: number }>({
+    x: 0,
+    y: 0
+  });
+  const snapHudTimerRef = useRef<number | null>(null);
+  const snapMinutes = SNAP_OPTIONS[snapIndex];
+  const snapMinutesRef = useRef<number>(snapMinutes);
+  snapMinutesRef.current = snapMinutes;
+  const isVi = data.settings.language === 'vi';
+  const [activeHighlight, setActiveHighlight] = useState<string | null>(null);
+  const [settledHighlight, setSettledHighlight] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!highlightedDate) return;
+    setActiveHighlight(highlightedDate);
+    setSettledHighlight(null);
+    const id = window.setTimeout(() => {
+      setActiveHighlight(null);
+      setSettledHighlight(highlightedDate);
+      onClearHighlight?.();
+    }, 2250);
+    return () => window.clearTimeout(id);
+  }, [highlightedDate]);
+
+  const snapTo30 = (totalMin: number, mode: 'floor' | 'round' = 'floor') =>
+    snapToStep(totalMin, snapMinutesRef.current, mode);
+
+  useEffect(() => {
+    const el = scheduleContainerRef.current;
+    if (!el) return;
+    const handleWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const dir = e.deltaY < 0 ? 1 : -1;
+      setSnapIndex((prev) =>
+        Math.max(0, Math.min(SNAP_OPTIONS.length - 1, prev + dir))
+      );
+      const hudW = 190;
+      const hudH = 88;
+      setSnapHudPos({
+        x: Math.min(window.innerWidth - hudW - 12, Math.max(12, e.clientX + 16)),
+        y: Math.min(window.innerHeight - hudH - 12, Math.max(12, e.clientY + 16))
+      });
+      setSnapHudVisible(true);
+      if (snapHudTimerRef.current) {
+        window.clearTimeout(snapHudTimerRef.current);
+      }
+      snapHudTimerRef.current = window.setTimeout(() => {
+        setSnapHudVisible(false);
+      }, 1200);
+    };
+    el.addEventListener('wheel', handleWheel, { passive: false });
+    return () => {
+      el.removeEventListener('wheel', handleWheel);
+      if (snapHudTimerRef.current) {
+        window.clearTimeout(snapHudTimerRef.current);
+      }
+    };
+  }, []);
+
   const [dragSelection, setDragSelection] = useState<{
     date: string;
     anchorMin: number;
@@ -228,14 +357,15 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
     };
 
     const handleUp = () => {
+      const step = snapMinutesRef.current;
       setDragSelection((prev) => {
         if (!prev) return null;
         let startMin = Math.min(prev.anchorMin, prev.currentMin);
         let endMin = Math.max(prev.anchorMin, prev.currentMin);
-        if (endMin - startMin < SNAP) {
-          endMin = Math.min(TOTAL_MINUTES, startMin + SNAP);
-          if (endMin - startMin < SNAP) {
-            startMin = Math.max(0, TOTAL_MINUTES - SNAP);
+        if (endMin - startMin < step) {
+          endMin = Math.min(TOTAL_MINUTES, startMin + step);
+          if (endMin - startMin < step) {
+            startMin = Math.max(0, TOTAL_MINUTES - step);
           }
         }
         onAddDayTask(
@@ -285,9 +415,10 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
           };
         }
         if (prev.kind === 'resize-top') {
+          const step = snapMinutesRef.current;
           const nextStart = Math.max(
             0,
-            Math.min(prev.initialEndMin - SNAP, snapTo30(pointerMin, 'round'))
+            Math.min(prev.initialEndMin - step, snapTo30(pointerMin, 'round'))
           );
           return {
             ...prev,
@@ -295,8 +426,9 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
             moved: prev.moved || nextStart !== prev.initialStartMin
           };
         }
+        const step = snapMinutesRef.current;
         const nextEnd = Math.max(
-          prev.initialStartMin + SNAP,
+          prev.initialStartMin + step,
           Math.min(TOTAL_MINUTES, snapTo30(pointerMin, 'round'))
         );
         return {
@@ -346,10 +478,10 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
     if (!dragSelection) return null;
     let startMin = Math.min(dragSelection.anchorMin, dragSelection.currentMin);
     let endMin = Math.max(dragSelection.anchorMin, dragSelection.currentMin);
-    if (endMin - startMin < SNAP) {
-      endMin = Math.min(TOTAL_MINUTES, startMin + SNAP);
-      if (endMin - startMin < SNAP) {
-        startMin = Math.max(0, TOTAL_MINUTES - SNAP);
+    if (endMin - startMin < snapMinutes) {
+      endMin = Math.min(TOTAL_MINUTES, startMin + snapMinutes);
+      if (endMin - startMin < snapMinutes) {
+        startMin = Math.max(0, TOTAL_MINUTES - snapMinutes);
       }
     }
     return {
@@ -358,7 +490,7 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
       endMin,
       label: `${minutesToTime(startMin)}–${minutesToTime(endMin >= TOTAL_MINUTES ? TOTAL_MINUTES - 1 : endMin)}`
     };
-  }, [dragSelection]);
+  }, [dragSelection, snapMinutes]);
 
   const weekSet = useMemo(() => new Set(weekDays), [weekDays]);
 
@@ -408,19 +540,37 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
     for (const d of weekDays) {
       map.set(
         d,
-        (data.breaks ?? []).filter((bp) => bp.from <= d && d <= bp.to)
+        (data.breaks ?? []).filter((bp) => isDateInBreak(bp, d))
       );
     }
     return map;
   }, [data.breaks, weekDays]);
 
+  const holidaysByDate = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof getHolidaysOnDate>>();
+    const showIntl = data.settings.showInternationalHolidays ?? true;
+    for (const d of weekDays) {
+      map.set(
+        d,
+        getHolidaysOnDate(d, data.customHolidays, showIntl, data.settings.language)
+      );
+    }
+    return map;
+  }, [
+    weekDays,
+    data.customHolidays,
+    data.settings.showInternationalHolidays,
+    data.settings.language
+  ]);
+
   const hasAnyAllDayOrBreak = useMemo(() => {
     for (const d of weekDays) {
       if ((allDayByDate.get(d)?.length ?? 0) > 0) return true;
       if ((breaksByDate.get(d)?.length ?? 0) > 0) return true;
+      if ((holidaysByDate.get(d)?.length ?? 0) > 0) return true;
     }
     return false;
-  }, [weekDays, allDayByDate, breaksByDate]);
+  }, [weekDays, allDayByDate, breaksByDate, holidaysByDate]);
 
   const weekRangeHeading = useMemo(() => {
     const first = parseLocalDate(weekDays[0]);
@@ -554,7 +704,10 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
   };
 
   return (
-    <div className="space-y-3 w-full pr-14 flex flex-col flex-1 min-h-0 overflow-hidden">
+    <div
+      ref={scheduleContainerRef}
+      className="relative space-y-3 w-full pr-14 flex flex-col flex-1 min-h-0 overflow-hidden"
+    >
       {dropNotice && (
         <div
           className="px-3.5 py-2 rounded-xl text-xs font-medium border shrink-0 animate-card-in"
@@ -597,13 +750,12 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
             </button>
           </div>
 
-          <input
-            type="date"
+          <DatePicker
+            size="sm"
             value={selectedDate}
-            onChange={(e) => {
-              if (e.target.value) onChangeDate(e.target.value);
+            onChange={(val) => {
+              if (val) onChangeDate(val);
             }}
-            className="px-2.5 py-1.5 rounded-xl text-xs tabular-num font-semibold elevated-box focus:outline-none cursor-pointer"
           />
 
           <h1 className="text-lg font-display font-bold hidden sm:block">
@@ -621,7 +773,7 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
       </div>
 
       {/* Main Viewport-Fitted Google Calendar 7-Day Card */}
-      <div className="surface-card rounded-2xl overflow-hidden flex flex-col flex-1 min-h-0 animate-card-in">
+      <div className="surface-card rounded-none overflow-hidden flex flex-col flex-1 min-h-0 animate-card-in">
         {/* 7-Day Column Headers */}
         <div
           className="flex border-b shrink-0"
@@ -630,7 +782,7 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
             backgroundColor: 'var(--bg-elevated)'
           }}
         >
-          <div className="w-12 shrink-0" />
+          <div className="w-16 shrink-0" />
           <div className="flex-1 grid grid-cols-7">
             {weekDays.map((dateStr, idx) => {
               const isToday = dateStr === today;
@@ -641,14 +793,23 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
                   key={dateStr}
                   type="button"
                   onClick={() => onChangeDate(dateStr)}
-                  className="py-2 px-1 flex flex-col items-center gap-0.5 border-l transition-colors hover:bg-[var(--bg-hover)]"
+                  className="relative py-2 px-1 flex flex-col items-center gap-0.5 border-l transition-colors hover:bg-[var(--bg-hover)]"
                   style={{
                     borderColor: 'var(--border-subtle)',
                     backgroundColor: isToday ? 'var(--accent-soft)' : undefined
                   }}
                 >
+                  {activeHighlight === dateStr && (
+                    <div
+                      key={`hl-hdr-${dateStr}`}
+                      className="pointer-events-none absolute inset-0 z-20 animate-target-fade border-b-0"
+                    />
+                  )}
+                  {activeHighlight !== dateStr && settledHighlight === dateStr && (
+                    <div className="pointer-events-none absolute inset-0 z-20 target-column-settled border-b-0" />
+                  )}
                   <span
-                    className="text-[10px] font-semibold uppercase tracking-wider"
+                    className="ui-meta font-semibold uppercase tracking-wider"
                     style={{
                       color: isToday ? 'var(--accent)' : 'var(--text-muted)'
                     }}
@@ -681,7 +842,7 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
           }}
         >
           <div
-            className="w-12 shrink-0 flex items-center justify-end pr-2 text-[9px] font-semibold uppercase"
+            className="w-16 shrink-0 flex items-center justify-center whitespace-nowrap ui-micro font-semibold uppercase"
             style={{ color: 'var(--text-muted)' }}
           >
             {t('dayTask.allDay')}
@@ -694,6 +855,7 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
             {weekDays.map((dateStr) => {
               const dayAllDays = allDayByDate.get(dateStr) ?? [];
               const dayBreaks = breaksByDate.get(dateStr) ?? [];
+              const dayHolidays = holidaysByDate.get(dateStr) ?? [];
               const isDropHover = allDayDropDate === dateStr;
               return (
                 <div
@@ -724,10 +886,25 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
                       : undefined
                   }}
                 >
+                  {dayHolidays.map((hol) => (
+                    <div
+                      key={hol.id}
+                      className="flex items-center gap-1 px-1.5 py-0.5 rounded ui-meta font-semibold truncate"
+                      style={{
+                        backgroundColor: 'rgba(168, 85, 247, 0.14)',
+                        color: 'rgb(168, 85, 247)'
+                      }}
+                      title={hol.note ? `${hol.name} — ${hol.note}` : hol.name}
+                    >
+                      <Sparkles className="w-2.5 h-2.5 shrink-0" />
+                      <span className="truncate">{hol.name}</span>
+                    </div>
+                  ))}
+
                   {dayBreaks.map((bp) => (
                     <div
                       key={bp.id}
-                      className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold truncate"
+                      className="flex items-center gap-1 px-1.5 py-0.5 rounded ui-meta font-semibold truncate"
                       style={{
                         backgroundColor: 'rgba(245, 158, 11, 0.2)',
                         color: 'rgb(217, 119, 6)'
@@ -754,7 +931,8 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
                       <div
                         key={task.id}
                         onClick={() => onEditDayTask(task)}
-                        className="flex items-center justify-between gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold cursor-pointer border-l-2 hover:brightness-95"
+                        onContextMenu={(e) => openTaskContextMenu(e, task)}
+                        className="flex items-center justify-between gap-1 px-1.5 py-0.5 rounded ui-meta font-semibold cursor-pointer border-l-2 hover:brightness-95"
                         style={{
                           backgroundColor: isDone
                             ? `${swatch}1d`
@@ -807,13 +985,13 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
         </div>
 
         {/* 24-Hour 7-Column Weekly Grid (No Scrolling) */}
-        <div className="flex-1 min-h-0 overflow-hidden flex py-1.5 pr-1">
+        <div className="flex-1 min-h-0 overflow-hidden flex py-1.5">
           {/* Left Time Axis */}
-          <div className="w-12 shrink-0 relative select-none h-full">
+          <div className="w-16 shrink-0 relative select-none h-full">
             {HOURS.map((hour) => (
               <div
                 key={hour}
-                className="absolute right-2 text-[10px] tabular-num font-medium -translate-y-1/2"
+                className="absolute right-2 ui-micro tabular-num font-medium -translate-y-1/2"
                 style={{
                   top: `${(hour / 24) * 100}%`,
                   color: 'var(--text-muted)'
@@ -879,7 +1057,7 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
                     setDragSelection({
                       date: dateStr,
                       anchorMin: startSnapped,
-                      currentMin: Math.min(TOTAL_MINUTES, startSnapped + SNAP)
+                      currentMin: Math.min(TOTAL_MINUTES, startSnapped + snapMinutes)
                     });
                   }}
                   onDragEnter={(e) => {
@@ -918,11 +1096,11 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
                     !eventDrag &&
                     colDropMin === null && (
                       <div
-                        className="absolute inset-x-0 z-10 pointer-events-none flex items-center"
+                        className="absolute inset-x-0 h-0 z-10 pointer-events-none flex items-center"
                         style={{ top: `${(colHoverMin / TOTAL_MINUTES) * 100}%` }}
                       >
                         <span
-                          className="ml-1 text-[9px] tabular-num font-semibold px-1 rounded border -translate-y-1/2"
+                          className="ml-1 ui-micro tabular-num font-semibold px-1 rounded border leading-tight"
                           style={{
                             backgroundColor: 'var(--bg-surface)',
                             borderColor: 'var(--accent-border)',
@@ -938,6 +1116,17 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
                       </div>
                     )}
 
+                  {/* Target highlight overlay when jumping from Overall Calendar (Shift + Click) */}
+                  {activeHighlight === dateStr && (
+                    <div
+                      key={`hl-col-${dateStr}`}
+                      className="pointer-events-none absolute inset-0 z-40 animate-target-fade border-t-0"
+                    />
+                  )}
+                  {activeHighlight !== dateStr && settledHighlight === dateStr && (
+                    <div className="pointer-events-none absolute inset-0 z-20 target-column-settled border-t-0" />
+                  )}
+
                   {/* Tracker Drop Preview */}
                   {colDropMin !== null && (
                     <div
@@ -951,7 +1140,7 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
                         color: 'var(--accent)'
                       }}
                     >
-                      <span className="text-[10px] font-bold tabular-num truncate">
+                      <span className="ui-meta font-bold tabular-num truncate">
                         {minutesToTime(colDropMin)}–
                         {minutesToTime(Math.min(TOTAL_MINUTES - 1, colDropMin + 60))}
                       </span>
@@ -971,7 +1160,7 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
                         color: 'var(--accent)'
                       }}
                     >
-                      <span className="text-[10px] font-bold tabular-num truncate">
+                      <span className="ui-meta font-bold tabular-num truncate">
                         {colDragPreview.label}
                       </span>
                     </div>
@@ -1021,6 +1210,7 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
                     return (
                       <div
                         key={task.id}
+                        onContextMenu={(e) => openTaskContextMenu(e, task)}
                         onMouseDown={(e) => {
                           if (e.button !== 0) return;
                           e.stopPropagation();
@@ -1093,7 +1283,7 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
                               />
                             )}
                             <span
-                              className={`text-[10px] font-bold truncate ${
+                              className={`ui-meta font-bold truncate ${
                                 isDone ? 'line-through' : ''
                               }`}
                             >
@@ -1102,7 +1292,7 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
                           </div>
                           {endMin - startMin >= 60 && (
                             <div
-                              className="text-[9px] tabular-num truncate"
+                              className="ui-micro tabular-num truncate"
                               style={{ color: 'var(--text-secondary)' }}
                             >
                               {timeLabel}
@@ -1157,6 +1347,271 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Smooth Rotating Snap-Unit Dial HUD (follows bottom-right of cursor) */}
+      <div
+        className={`pointer-events-none fixed z-50 transition-opacity duration-200 ease-out ${
+          snapHudVisible
+            ? 'opacity-100 scale-100'
+            : 'opacity-0 scale-90'
+        }`}
+        style={{
+          left: snapHudPos.x,
+          top: snapHudPos.y,
+          transitionProperty: 'opacity, transform, left, top',
+          transitionDuration: '180ms'
+        }}
+      >
+        <div
+          className="surface-card rounded-2xl px-4 py-3 flex items-center gap-3.5 shadow-2xl"
+          style={{
+            borderColor: 'var(--accent-border)',
+            backdropFilter: 'blur(12px)'
+          }}
+        >
+          {/* Rotating radial dial */}
+          <div className="relative w-14 h-14 shrink-0 flex items-center justify-center">
+            <svg
+              viewBox="0 0 64 64"
+              className="w-14 h-14 transition-transform duration-300 ease-out"
+              style={{
+                transform: `rotate(${(snapIndex / (SNAP_OPTIONS.length - 1)) * 240 - 120}deg)`
+              }}
+            >
+              <circle
+                cx="32"
+                cy="32"
+                r="26"
+                fill="none"
+                stroke="var(--border-strong)"
+                strokeWidth="2.5"
+                strokeDasharray="3 5"
+              />
+              <circle
+                cx="32"
+                cy="32"
+                r="19"
+                fill="var(--accent-soft)"
+                stroke="var(--accent)"
+                strokeWidth="1.5"
+              />
+              <line
+                x1="32"
+                y1="32"
+                x2="32"
+                y2="11"
+                stroke="var(--accent)"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+              />
+              <circle cx="32" cy="32" r="3.5" fill="var(--accent)" />
+            </svg>
+          </div>
+
+          {/* Rolling vertical wheel strip */}
+          <div className="flex flex-col min-w-[78px]">
+            <span
+              className="ui-micro uppercase tracking-wider font-semibold"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              Ctrl + Wheel
+            </span>
+            <div className="relative h-7 overflow-hidden">
+              <div
+                className="transition-transform duration-200 ease-out"
+                style={{
+                  transform: `translateY(${-snapIndex * 28}px)`
+                }}
+              >
+                {SNAP_OPTIONS.map((opt) => (
+                  <div
+                    key={opt}
+                    className="h-7 flex items-center font-display font-bold text-lg tabular-num leading-none"
+                    style={{
+                      color:
+                        opt === snapMinutes
+                          ? 'var(--accent)'
+                          : 'var(--text-muted)'
+                    }}
+                  >
+                    {formatSnapUnit(opt, isVi)}
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="flex items-center gap-1 mt-1">
+              {SNAP_OPTIONS.map((opt, idx) => (
+                <span
+                  key={opt}
+                  className="h-1 rounded-full transition-all duration-200"
+                  style={{
+                    width: idx === snapIndex ? '14px' : '5px',
+                    backgroundColor:
+                      idx === snapIndex
+                        ? 'var(--accent)'
+                        : 'var(--border-strong)'
+                  }}
+                />
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Right-click context menu for Day Tasks & Tracker Time */}
+      {contextMenu &&
+        (() => {
+          const task = contextMenu.task;
+          const notifyOn =
+            task.notifyEnabled !== undefined
+              ? task.notifyEnabled
+              : data.settings.reminder.taskNotificationsEnabled !== false;
+          const swatch = (PALETTES[task.palette] ?? PALETTES.sage).swatch;
+
+          return createPortal(
+            <div
+              ref={contextMenuRef}
+              onClick={(e) => e.stopPropagation()}
+              onContextMenu={(e) => e.preventDefault()}
+              className="fixed z-[130] w-[210px] surface-card rounded-xl p-1.5 shadow-2xl animate-popover-in space-y-0.5"
+              style={{
+                top: contextMenu.y,
+                left: contextMenu.x,
+                border: 'var(--border-w) solid var(--border-subtle)'
+              }}
+            >
+              <div
+                className="px-2.5 py-1.5 mb-0.5 border-b flex items-center gap-2 min-w-0"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
+                <span
+                  className="w-2 h-2 rounded-full shrink-0"
+                  style={{ backgroundColor: swatch }}
+                />
+                <span className="ui-meta font-bold truncate">{task.title}</span>
+              </div>
+
+              <button
+                type="button"
+                onClick={async () => {
+                  setContextMenu(null);
+                  await onToggleDayTask(task);
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg ui-label font-medium hover:bg-[var(--bg-hover)] text-left transition-colors"
+              >
+                <Check className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                <span>
+                  {task.completed
+                    ? t('schedule.markIncomplete')
+                    : t('schedule.markDone')}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setContextMenu(null);
+                  onEditDayTask(task);
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg ui-label font-medium hover:bg-[var(--bg-hover)] text-left transition-colors"
+              >
+                <Pencil className="w-3.5 h-3.5" style={{ color: 'var(--text-muted)' }} />
+                <span>{t('common.edit')}</span>
+              </button>
+
+              {!task.allDay && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setContextMenu(null);
+                    await onUpdateDayTask({
+                      ...task,
+                      notifyEnabled: !notifyOn
+                    });
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg ui-label font-medium hover:bg-[var(--bg-hover)] text-left transition-colors"
+                >
+                  {notifyOn ? (
+                    <BellOff className="w-3.5 h-3.5" style={{ color: 'var(--text-muted)' }} />
+                  ) : (
+                    <Bell className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                  )}
+                  <span>
+                    {notifyOn
+                      ? t('schedule.muteTaskNotify')
+                      : t('schedule.unmuteTaskNotify')}
+                  </span>
+                </button>
+              )}
+
+              {!task.allDay && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setContextMenu(null);
+                    await onUpdateDayTask({
+                      ...task,
+                      allDay: true,
+                      startTime: undefined,
+                      endTime: undefined
+                    });
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg ui-label font-medium hover:bg-[var(--bg-hover)] text-left transition-colors"
+                >
+                  <Copy className="w-3.5 h-3.5" style={{ color: 'var(--text-muted)' }} />
+                  <span>{t('schedule.moveToAllDay')}</span>
+                </button>
+              )}
+
+              {!task.trackerId && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setContextMenu(null);
+                    await onCreateDayTask({
+                      date: addDays(task.date, 1),
+                      title: task.title,
+                      note: task.note,
+                      startTime: task.startTime,
+                      endTime: task.endTime,
+                      allDay: task.allDay,
+                      completed: false,
+                      palette: task.palette,
+                      notifyEnabled: task.notifyEnabled,
+                      notifyLeadMinutes: task.notifyLeadMinutes,
+                      notifySoundMode: task.notifySoundMode
+                    });
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg ui-label font-medium hover:bg-[var(--bg-hover)] text-left transition-colors"
+                >
+                  <ArrowRight className="w-3.5 h-3.5" style={{ color: 'var(--text-muted)' }} />
+                  <span>{t('schedule.duplicateNextDay')}</span>
+                </button>
+              )}
+
+              {onDeleteDayTask && (
+                <>
+                  <div
+                    className="my-1 border-t"
+                    style={{ borderColor: 'var(--border-subtle)' }}
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setContextMenu(null);
+                      await onDeleteDayTask(task.id);
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg ui-label font-medium text-rose-500 hover:bg-rose-500/10 text-left transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>{t('common.delete')}</span>
+                  </button>
+                </>
+              )}
+            </div>,
+            document.body
+          );
+        })()}
     </div>
   );
 };

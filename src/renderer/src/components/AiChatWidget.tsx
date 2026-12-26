@@ -28,6 +28,11 @@ import {
   X
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import {
+  formatShortcutString,
+  getEffectiveShortcut
+} from '../../../shared/shortcuts';
+import type { ShortcutId } from '../../../shared/shortcuts';
 import { computeActionImpactWarnings } from '../../../shared/aiActions';
 import { AI_SKILLS, matchSlashSkill } from '../../../shared/aiSkills';
 import type { AiSkillDefinition } from '../../../shared/aiSkills';
@@ -408,12 +413,17 @@ export const AiChatWidget: React.FC<AiChatWidgetProps> = ({
     }
 
     if (action.type === 'create_break') {
+      const segCount = action.segments?.length ?? 1;
+      const rangeText =
+        segCount > 1
+          ? `${segCount} ranges (${action.from} → ${action.to})`
+          : `${action.from} → ${action.to}`;
       return {
         icon: CalendarOff,
         badge: t('ai.actionCreateBreak'),
         color: '#f59e0b',
         title: action.name,
-        detail: `${action.from} → ${action.to} • ${
+        detail: `${rangeText} • ${
           action.trackerIds === 'all'
             ? t('common.all')
             : `${action.trackerIds.length} ${t('nav.trackers').toLowerCase()}`
@@ -427,6 +437,26 @@ export const AiChatWidget: React.FC<AiChatWidgetProps> = ({
         badge: t('ai.actionDeleteBreak'),
         color: '#f43f5e',
         title: action.breakName || action.breakId,
+        detail: ''
+      };
+    }
+
+    if (action.type === 'create_holiday') {
+      return {
+        icon: Sparkles,
+        badge: t('ai.actionCreateHoliday'),
+        color: '#a855f7',
+        title: action.name,
+        detail: `${action.date}${action.annual ? ` • ${t('holidays.annual')}` : ''}`
+      };
+    }
+
+    if (action.type === 'delete_holiday') {
+      return {
+        icon: Trash2,
+        badge: t('ai.actionDeleteHoliday'),
+        color: '#f43f5e',
+        title: action.holidayName || action.holidayId,
         detail: ''
       };
     }
@@ -596,7 +626,14 @@ export const AiChatWidget: React.FC<AiChatWidgetProps> = ({
           type="button"
           onClick={onToggleOpen}
           className="fixed bottom-5 right-5 z-40 w-12 h-12 rounded-full accent-btn shadow-xl flex items-center justify-center transition-transform hover:scale-105 active:scale-95"
-          title={`${t('ai.title')} (Ctrl+K)`}
+          title={(() => {
+            const combo = getEffectiveShortcut(
+              'ai.toggle',
+              data.settings.shortcuts as Partial<Record<ShortcutId, string>> | undefined
+            );
+            const label = combo ? formatShortcutString(combo, 'other') : '';
+            return label ? `${t('ai.title')} (${label})` : t('ai.title');
+          })()}
         >
           <Sparkles className="w-5 h-5" />
         </button>
@@ -630,7 +667,7 @@ export const AiChatWidget: React.FC<AiChatWidgetProps> = ({
                   {t('ai.title')}
                 </div>
                 <div
-                  className="text-[10px] tabular-num truncate"
+                  className="ui-meta tabular-num truncate"
                   style={{ color: 'var(--text-muted)' }}
                 >
                   {data.settings.ai?.model ?? 'gemini-3.5-flash-lite'}
@@ -749,7 +786,7 @@ export const AiChatWidget: React.FC<AiChatWidgetProps> = ({
                         {skill.label[lang]}
                       </div>
                       <div
-                        className="text-[10px] truncate"
+                        className="ui-meta truncate"
                         style={{ color: 'var(--text-muted)' }}
                       >
                         {skill.command}
@@ -771,7 +808,7 @@ export const AiChatWidget: React.FC<AiChatWidgetProps> = ({
 
                 <div className="space-y-1.5">
                   <div
-                    className="text-[10px] font-semibold uppercase tracking-wider px-1"
+                    className="ui-meta font-semibold uppercase tracking-wider px-1"
                     style={{ color: 'var(--text-muted)' }}
                   >
                     {t('ai.skillsTitle')}
@@ -789,14 +826,14 @@ export const AiChatWidget: React.FC<AiChatWidgetProps> = ({
                             {skill.label[lang]}
                           </span>
                           <span
-                            className="text-[9px] shrink-0"
+                            className="ui-meta shrink-0"
                             style={{ color: 'var(--accent)' }}
                           >
                             {skill.command}
                           </span>
                         </div>
                         <div
-                          className="text-[10px] line-clamp-2 mt-0.5 leading-snug"
+                          className="ui-meta line-clamp-2 mt-0.5 leading-snug"
                           style={{ color: 'var(--text-muted)' }}
                         >
                           {skill.description[lang]}
@@ -959,7 +996,7 @@ export const AiChatWidget: React.FC<AiChatWidgetProps> = ({
                                 <div className="min-w-0">
                                   <div className="flex items-center gap-1.5 flex-wrap">
                                     <span
-                                      className="text-[9px] font-semibold px-1.5 py-0.5 rounded elevated-box"
+                                      className="ui-meta font-semibold px-1.5 py-0.5 rounded elevated-box"
                                       style={{ color: info.color }}
                                     >
                                       {info.badge}
@@ -970,7 +1007,7 @@ export const AiChatWidget: React.FC<AiChatWidgetProps> = ({
                                   </div>
                                   {info.detail && (
                                     <div
-                                      className="text-[10px] tabular-num mt-0.5"
+                                      className="ui-meta tabular-num mt-0.5"
                                       style={{ color: 'var(--text-muted)' }}
                                     >
                                       {info.detail}
@@ -1069,7 +1106,7 @@ export const AiChatWidget: React.FC<AiChatWidgetProps> = ({
                     })()}
 
                     {msg.plan && msg.plan.warnings.length > 0 && (
-                      <div className="text-[10px] text-amber-500 space-y-0.5">
+                      <div className="ui-meta text-amber-500 space-y-0.5">
                         {msg.plan.warnings.map((w, i) => (
                           <div key={i}>• {w}</div>
                         ))}
@@ -1117,14 +1154,14 @@ export const AiChatWidget: React.FC<AiChatWidgetProps> = ({
                         {skill.label[lang]}
                       </div>
                       <div
-                        className="text-[10px] truncate"
+                        className="ui-meta truncate"
                         style={{ color: 'var(--text-muted)' }}
                       >
                         {skill.description[lang]}
                       </div>
                     </div>
                     <span
-                      className="text-[10px] font-semibold shrink-0"
+                      className="ui-meta font-semibold shrink-0"
                       style={{ color: 'var(--accent)' }}
                     >
                       {skill.command}

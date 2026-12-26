@@ -78,6 +78,14 @@
     "kpiActiveDays": "Ngày hoạt động ({{year}})",
     "kpiBestStreak": "Chuỗi dài nhất",
     "kpiTotal": "Tổng đóng góp ({{year}})",
+    "kpiWeekRate": "Tuần này",
+    "tab14Days": "14 ngày",
+    "tabWeekday": "Theo thứ",
+    "avgLabel": "Trung bình",
+    "weekdaySub": "Tỷ lệ hoàn thành 30 ngày theo từng thứ",
+    "nextUp": "Sắp tới",
+    "expiringSoon": "{{count}} tracker sắp hết hạn",
+    "activeBreak": "Đang nghỉ: {{name}}",
     "combinedHeatmap": "Biểu đồ hoạt động tổng hợp",
     "combinedHeatmapSub": "Màu càng đậm khi bạn hoàn thành nhiều công việc hơn trong cùng một ngày",
     "quickCheckin": "Ghi nhanh hôm nay",
@@ -137,6 +145,11 @@
     "activeDaysWeekends": "Cuối tuần",
     "activeDaysHint": "Các ngày đã chọn sẽ hiện chấm màu trên Lịch tổng hợp và dùng để tính chuỗi",
     "startDate": "Ngày bắt đầu",
+    "activePeriods": "Các đợt hoạt động",
+    "addPeriod": "Thêm đợt",
+    "managePeriods": "Chỉnh sửa các đợt",
+    "endTodayBtn": "Kết thúc hôm nay",
+    "periodLabelPlaceholder": "Tên đợt (tuỳ chọn, vd: Đợt 1, Quay lại...)",
     "endDate": "Tự động kết thúc (cuối ngày)",
     "endToday": "Kết thúc hôm nay",
     "endTracker": "Kết thúc tracker",
@@ -229,7 +242,30 @@
     "selectAll": "Chọn tất cả",
     "clearAll": "Bỏ chọn",
     "selectAtLeastOne": "Vui lòng chọn ít nhất 1 tracker",
-    "pruneWarning": "Sẽ tự động gỡ bỏ {{count}} Tracker Time chưa hoàn thành trong khoảng ngày này."
+    "pruneWarning": "Sẽ tự động gỡ bỏ {{count}} Tracker Time chưa hoàn thành trong các đợt nghỉ này.",
+    "segmentsLabel": "Các đợt nghỉ",
+    "addSegment": "Thêm đợt nghỉ",
+    "manageSegments": "Quản lý các đoạn",
+    "segmentsModalTitle": "Các đoạn thời gian nghỉ",
+    "addYear": "Thêm năm",
+    "allYears": "Tất cả",
+    "changeYearHint": "Đổi sang năm khác",
+    "statusOngoing": "Đang diễn ra",
+    "statusUpcoming": "Sắp tới",
+    "statusPast": "Đã qua",
+    "rangeTrackers": "Trackers",
+    "noActiveTrackersInRange": "Không có tracker nào hoạt động trong khoảng ngày này",
+    "segmentLabelPlaceholder": "Tên đợt (tuỳ chọn, vd: Đợt 1, Nghỉ bù...)"
+  },
+  "holidays": {
+    "title": "Ngày lễ (Chỉ hiển thị)",
+    "subtitle": "Hiển thị nhãn ngày lễ trên lịch — không tạm dừng tracker hay gỡ Tracker Time.",
+    "showInternational": "Hiển thị ngày lễ quốc tế mặc định",
+    "customTitle": "Ngày lễ riêng của bạn",
+    "namePlaceholder": "Tên ngày lễ / kỷ niệm...",
+    "annual": "Lặp hàng năm",
+    "add": "Thêm ngày lễ",
+    "empty": "Chưa có ngày lễ riêng nào."
   },
   "ai": {
     "title": "Trợ lý AI",
@@ -270,6 +306,8 @@
     "actionCreateBreak": "Thêm Kỳ nghỉ",
     "actionUpdateBreak": "Cập nhật Kỳ nghỉ",
     "actionDeleteBreak": "Xoá Kỳ nghỉ",
+    "actionCreateHoliday": "Thêm Ngày lễ",
+    "actionDeleteHoliday": "Xoá Ngày lễ",
     "actionLogEntry": "Ghi nhận Log",
     "actionDeleteEntry": "Bỏ Check-in",
     "actionReorderTrackers": "Sắp xếp Tracker",
@@ -305,6 +343,7 @@
     "title": "Cài đặt hệ thống",
     "tabGeneral": "Chung",
     "tabReminder": "System Tray & Nhắc nhở",
+    "tabShortcuts": "Phím tắt",
     "tabStorage": "Dữ liệu & Sao lưu",
     "tabEnded": "Đã kết thúc",
     "tabBreaks": "Kỳ nghỉ",
@@ -323,6 +362,10 @@
     "zoom": "Độ phóng giao diện",
     "zoomDesc": "Điều chỉnh tỷ lệ hiển thị cho dễ nhìn hơn",
     "weekStart": "Ngày bắt đầu tuần",
+    "motion": "Hiệu ứng chuyển động",
+    "motionFull": "Đầy đủ (60fps)",
+    "motionReduced": "Giảm hiệu ứng",
+    "motionHint": "Tắt chuyển động mượt để tiết kiệm tài nguyên trên máy cấu hình thấp",
     "updatesTitle": "Cập nhật ứng dụng",
     "updateCheck": "Kiểm tra cập nhật",
     "updateChecking": "Đang kiểm tra...",
@@ -373,5 +416,155 @@
     "purple": "Tím Violet",
     "orange": "Cam Hoàng Hôn",
     "rose": "Hồng San Hô"
+  },
+  "shortcuts": {
+    "title": "Phím tắt",
+    "subtitle": "Nhấn vào tổ hợp phím bất kỳ để gán lại. Nhấn Esc để hủy.",
+    "searchPlaceholder": "Tìm phím tắt...",
+    "resetAll": "Đặt lại tất cả",
+    "resetOne": "Đặt lại mặc định",
+    "clear": "Tắt phím tắt này",
+    "disabled": "Đã tắt",
+    "clickToEdit": "Nhấn để đổi phím tắt",
+    "pressKeys": "Nhấn tổ hợp phím...",
+    "override": "Ghi đè",
+    "conflictWarning": "Tổ hợp {{combo}} đang được dùng cho \"{{other}}\".",
+    "categories": {
+      "navigation": "Điều hướng",
+      "calendar": "Lịch & Ngày",
+      "actions": "Công cụ & Tạo nhanh",
+      "appearance": "Giao diện"
+    },
+    "items": {
+      "nav.dashboard": {
+        "name": "Mở Dashboard",
+        "desc": "Chuyển nhanh về trang tổng quan"
+      },
+      "nav.schedule": {
+        "name": "Mở Lịch tuần",
+        "desc": "Chuyển sang trang Weekly Schedule"
+      },
+      "nav.calendar": {
+        "name": "Mở Lịch tổng quan",
+        "desc": "Chuyển sang trang Overall Calendar"
+      },
+      "nav.settings": {
+        "name": "Mở Cài đặt",
+        "desc": "Đi tới trang cài đặt ứng dụng"
+      },
+      "nav.shortcuts": {
+        "name": "Mở bảng Phím tắt",
+        "desc": "Mở thẳng tab Phím tắt trong Cài đặt"
+      },
+      "schedule.today": {
+        "name": "Quay về hôm nay",
+        "desc": "Nhảy về tuần hoặc tháng chứa ngày hôm nay"
+      },
+      "schedule.prev": {
+        "name": "Tuần / Tháng trước",
+        "desc": "Lùi 1 tuần ở Lịch tuần hoặc 1 tháng ở Lịch tổng quan"
+      },
+      "schedule.next": {
+        "name": "Tuần / Tháng sau",
+        "desc": "Tiến 1 tuần ở Lịch tuần hoặc 1 tháng ở Lịch tổng quan"
+      },
+      "ai.toggle": {
+        "name": "Mở / Đóng AI Assistant",
+        "desc": "Bật tắt khung chat trợ lý AI"
+      },
+      "action.newTask": {
+        "name": "Thêm Task mới",
+        "desc": "Mở cửa sổ tạo công việc mới"
+      },
+      "action.newTracker": {
+        "name": "Thêm Tracker mới",
+        "desc": "Mở cửa sổ tạo thói quen / tracker mới"
+      },
+      "action.newBreak": {
+        "name": "Thêm kỳ nghỉ (Break)",
+        "desc": "Mở cửa sổ tạo kỳ nghỉ mới"
+      },
+      "theme.cycle": {
+        "name": "Đổi nhanh giao diện",
+        "desc": "Chuyển vòng giữa Sáng, Tối và Hệ thống"
+      }
+    },
+    "fixedTitle": "Tương tác cố định (Tham khảo)",
+    "fixed": {
+      "shiftClick": {
+        "name": "Nhảy tới ngày trên Lịch tuần",
+        "desc": "Ở Lịch tổng quan, giữ Shift + Click vào ngày bất kỳ để mở và đánh dấu cột ngày đó"
+      },
+      "ctrlWheel": {
+        "name": "Đổi đơn vị snap phút",
+        "desc": "Trên Lịch tuần, giữ Ctrl + cuộn chuột để chỉnh bước 5p–60p"
+      },
+      "escape": {
+        "name": "Đóng cửa sổ / Hủy thao tác",
+        "desc": "Đóng modal, popover hoặc hủy ghi phím tắt"
+      },
+      "enter": {
+        "name": "Xác nhận / Chuyển bước",
+        "desc": "Chuyển ô tiếp theo hoặc gửi trong form và khung chat AI"
+      }
+    }
+  },
+  "picker": {
+    "day": "Ngày",
+    "month": "Tháng",
+    "year": "Năm",
+    "hour": "Giờ",
+    "minute": "Phút",
+    "today": "Hôm nay",
+    "now": "Bây giờ",
+    "clear": "Xóa",
+    "done": "Xong",
+    "dateScrollHint": "Lăn chuột để đổi ngày (Shift + lăn để đổi tháng) hoặc nhấn để chọn",
+    "timeScrollHint": "Lăn chuột để đổi ±5 phút (Shift + lăn để đổi giờ) hoặc nhấn để chọn"
+  },
+  "notifications": {
+    "sectionTitle": "Thông báo Day Task & Âm thanh",
+    "sectionDesc": "Nhắc nhở đúng giờ cho từng công việc có đặt thời gian",
+    "defaultLeadTime": "Báo trước mặc định",
+    "atTime": "Đúng giờ",
+    "minutesBefore": "-{{minutes}}p",
+    "useDefault": "Mặc định",
+    "taskNotifyToggle": "Thông báo khi tới giờ",
+    "soundMode": "Kiểu âm thanh",
+    "modes": {
+      "chime": "Chuông",
+      "custom": "Nhạc riêng",
+      "voice": "Giọng đọc",
+      "silent": "Im lặng"
+    },
+    "chimeStyle": "Mẫu chuông tích hợp",
+    "chimes": {
+      "bell": "Chuông êm",
+      "chime": "Pha lê",
+      "marimba": "Marimba",
+      "ping": "Ping nhanh"
+    },
+    "noAudioFile": "Chưa chọn file âm thanh",
+    "chooseFile": "Chọn file",
+    "voiceChimeBefore": "Phát chuông ngắn trước khi đọc",
+    "voiceRate": "Tốc độ đọc",
+    "volume": "Âm lượng",
+    "loopSound": "Lặp lại",
+    "testSound": "Nghe thử",
+    "stop": "Dừng",
+    "sampleSpeech": "Đến giờ thực hiện công việc của bạn rồi!",
+    "startingNow": "Đến giờ",
+    "startingIn": "Còn {{minutes}} phút nữa",
+    "snoozedLabel": "Nhắc lại",
+    "stopSound": "Tắt tiếng chuông",
+    "mute": "Tắt chuông"
+  },
+  "schedule": {
+    "markDone": "Đánh dấu hoàn thành",
+    "markIncomplete": "Bỏ hoàn thành",
+    "muteTaskNotify": "Tắt thông báo",
+    "unmuteTaskNotify": "Bật thông báo",
+    "moveToAllDay": "Chuyển sang Cả ngày",
+    "duplicateNextDay": "Nhân bản sang ngày mai"
   }
 }

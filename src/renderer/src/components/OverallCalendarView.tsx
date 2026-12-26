@@ -13,6 +13,7 @@ import {
   PanelRightOpen,
   Pencil,
   Plus,
+  Sparkles,
   Star,
   X
 } from 'lucide-react';
@@ -22,6 +23,12 @@ import {
   getTodayString,
   isTrackerDueOnDate
 } from '../../../shared/aggregations';
+import {
+  getBreakSegments,
+  getHolidaysOnDate,
+  getSegmentTrackerIds,
+  isDateInBreak
+} from '../../../shared/holidays';
 import { PALETTES } from '../../../shared/palettes';
 import { entryKey } from '../../../shared/types';
 import type { AppData, DayTask, Tracker } from '../../../shared/types';
@@ -191,6 +198,38 @@ export const OverallCalendarView: React.FC<OverallCalendarViewProps> = ({
     setMonth(d.getMonth());
   };
 
+  useEffect(() => {
+    const onNav = (e: Event) => {
+      const detail = (e as CustomEvent<'prev' | 'next' | 'today'>).detail;
+      if (detail === 'prev') {
+        setPopover(null);
+        setMonth((m) => {
+          if (m === 0) {
+            setYear((y) => y - 1);
+            return 11;
+          }
+          return m - 1;
+        });
+      } else if (detail === 'next') {
+        setPopover(null);
+        setMonth((m) => {
+          if (m === 11) {
+            setYear((y) => y + 1);
+            return 0;
+          }
+          return m + 1;
+        });
+      } else if (detail === 'today') {
+        setPopover(null);
+        const d = new Date();
+        setYear(d.getFullYear());
+        setMonth(d.getMonth());
+      }
+    };
+    window.addEventListener('ct:calendar-nav', onNav);
+    return () => window.removeEventListener('ct:calendar-nav', onNav);
+  }, []);
+
   const toggleFilter = (id: string) => {
     setPopover(null);
     if (!selectedTrackerIds) {
@@ -284,7 +323,7 @@ export const OverallCalendarView: React.FC<OverallCalendarViewProps> = ({
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-display font-bold">{t('calendar.title')}</h1>
+          <h1 className="ui-page-title font-display font-bold">{t('calendar.title')}</h1>
           <p className="text-sm mt-0.5" style={{ color: 'var(--text-secondary)' }}>
             {t('calendar.subtitle')}
           </p>
@@ -402,7 +441,7 @@ export const OverallCalendarView: React.FC<OverallCalendarViewProps> = ({
       </div>
 
       {/* Unified Calendar Grid */}
-      <div className="surface-card rounded-2xl p-5 animate-card-in">
+      <div className="surface-card ui-card animate-card-in">
         <div className="grid grid-cols-7 gap-2 mb-2">
           {weekdays.map((wd) => (
             <div
@@ -451,10 +490,22 @@ export const OverallCalendarView: React.FC<OverallCalendarViewProps> = ({
               standaloneDayTasks.filter((dt) => dt.completed).length;
             const cellBreaks = (data.breaks ?? []).filter(
               (bp) =>
-                bp.from <= cell.date &&
-                cell.date <= bp.to &&
+                isDateInBreak(bp, cell.date) &&
                 (!selectedTrackerIds ||
-                  bp.trackerIds.some((id) => visibleTrackerIdSet.has(id)))
+                  getBreakSegments(bp).some(
+                    (seg) =>
+                      cell.date >= seg.from &&
+                      cell.date <= seg.to &&
+                      getSegmentTrackerIds(bp, seg).some((id) =>
+                        visibleTrackerIdSet.has(id)
+                      )
+                  ))
+            );
+            const cellHolidays = getHolidaysOnDate(
+              cell.date,
+              data.customHolidays,
+              data.settings.showInternationalHolidays ?? true,
+              data.settings.language
             );
             const isPopoverOpen = popover?.date === cell.date;
 
@@ -493,7 +544,7 @@ export const OverallCalendarView: React.FC<OverallCalendarViewProps> = ({
                   </span>
                   {totalItems > 0 && (
                     <span
-                      className="text-[10px] tabular-num font-semibold"
+                      className="ui-meta tabular-num font-semibold"
                       style={{ color: 'var(--text-muted)' }}
                     >
                       {completedCount}/{totalItems}
@@ -501,13 +552,33 @@ export const OverallCalendarView: React.FC<OverallCalendarViewProps> = ({
                   )}
                 </div>
 
+                {/* Display-only Holidays (NOT BreakPeriods) */}
+                {cellHolidays.length > 0 && (
+                  <div className="flex flex-col gap-1 mt-1 w-full">
+                    {cellHolidays.slice(0, 2).map((hol) => (
+                      <div
+                        key={hol.id}
+                        className="flex items-center gap-1 px-1.5 py-0.5 ui-chip font-semibold truncate"
+                        style={{
+                          backgroundColor: 'rgba(168, 85, 247, 0.14)',
+                          color: 'rgb(168, 85, 247)'
+                        }}
+                        title={hol.note ? `${hol.name} — ${hol.note}` : hol.name}
+                      >
+                        <Sparkles className="w-2.5 h-2.5 shrink-0" />
+                        <span className="truncate">{hol.name}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
                 {/* Break banner pills (Google Calendar holiday style) */}
                 {cellBreaks.length > 0 && (
                   <div className="flex flex-col gap-1 mt-1.5 w-full">
                     {cellBreaks.slice(0, 2).map((bp) => (
                       <div
                         key={bp.id}
-                        className="flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold truncate"
+                        className="flex items-center gap-1 px-1.5 py-0.5 ui-chip font-semibold truncate"
                         style={{
                           backgroundColor: 'rgba(245, 158, 11, 0.2)',
                           color: 'rgb(217, 119, 6)'
@@ -520,7 +591,7 @@ export const OverallCalendarView: React.FC<OverallCalendarViewProps> = ({
                     ))}
                     {cellBreaks.length > 2 && (
                       <span
-                        className="text-[9px] font-semibold px-1"
+                        className="ui-meta font-semibold px-1"
                         style={{ color: 'rgb(217, 119, 6)' }}
                       >
                         +{cellBreaks.length - 2}
@@ -648,7 +719,7 @@ export const OverallCalendarView: React.FC<OverallCalendarViewProps> = ({
         createPortal(
           <div
             ref={popoverRef}
-            className="fixed z-50 surface-card rounded-2xl p-3.5 space-y-2.5 shadow-xl animate-modal-in"
+            className="fixed z-50 surface-card rounded-2xl p-3.5 space-y-2.5 shadow-xl animate-popover-in"
             style={{
               ...popoverStyle,
               borderColor: 'var(--border-strong)'
@@ -737,7 +808,7 @@ export const OverallCalendarView: React.FC<OverallCalendarViewProps> = ({
                           {task.title}
                         </div>
                         <div
-                          className="text-[10px] inline-flex items-center gap-1 tabular-num"
+                          className="ui-meta inline-flex items-center gap-1 tabular-num"
                           style={{ color: 'var(--text-muted)' }}
                         >
                           <Clock className="w-2.5 h-2.5" />

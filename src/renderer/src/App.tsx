@@ -2,19 +2,35 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   addDays,
+  closeTrackerOnDate,
   getTodayString,
   getTrackerRepeatDates,
-  isTrackerEnded
+  isTrackerEnded,
+  resumeTrackerOnDate
 } from '../../shared/aggregations';
+import {
+  comboHasModifier,
+  DEFAULT_SHORTCUTS,
+  getEffectiveShortcut,
+  matchesShortcutEvent
+} from '../../shared/shortcuts';
+import type { ShortcutId } from '../../shared/shortcuts';
 import { entryKey } from '../../shared/types';
 import type {
   ActivePage,
   BreakPeriod,
   DayTask,
   IcsImportPayload,
+  TaskNotificationPayload,
   Tracker,
   ZoomLevel
 } from '../../shared/types';
+import { createDefaultSoundSettings } from '../../shared/validation';
+import {
+  playNotificationSound,
+  stopNotificationSound
+} from './utils/notificationSound';
+import { TaskNotificationBanner } from './components/TaskNotificationBanner';
 import { AiChatWidget } from './components/AiChatWidget';
 import { BreakModal } from './components/BreakModal';
 import { DashboardView } from './components/DashboardView';
@@ -56,6 +72,8 @@ export default function App() {
     createBreak,
     updateBreak,
     deleteBreak,
+    createCustomHoliday,
+    deleteCustomHoliday,
     applyAiPlan,
     undoAiPlan,
     reloadData
@@ -74,23 +92,182 @@ export default function App() {
   }>({ open: false, initialDate: getTodayString() });
   const [dayDrawerDate, setDayDrawerDate] = useState<string | null>(null);
   const [scheduleDate, setScheduleDate] = useState<string>(() => getTodayString());
+  const [highlightedDate, setHighlightedDate] = useState<string | null>(null);
   const [trackerModalState, setTrackerModalState] = useState<{
     open: boolean;
     editing?: Tracker;
   }>({ open: false });
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [aiModalOpen, setAiModalOpen] = useState(false);
+  const [activeTaskNotif, setActiveTaskNotif] =
+    useState<TaskNotificationPayload | null>(null);
+
+  useEffect(() => {
+    const zoom = data?.settings.zoom ?? 100;
+    document.documentElement.dataset.zoom = String(zoom);
+  }, [data?.settings.zoom]);
+
+  useEffect(() => {
+    document.documentElement.dataset.motion = data?.settings.reduceMotion
+      ? 'reduced'
+      : 'full';
+  }, [data?.settings.reduceMotion]);
+
+  // Listen for Day Task notifications from Main Process
+  useEffect(() => {
+    if (!window.api.onTaskNotification) return;
+    return window.api.onTaskNotification((payload) => {
+      setActiveTaskNotif(payload);
+      const sound = {
+        ...createDefaultSoundSettings(),
+        ...(data?.settings.reminder.sound ?? {})
+      };
+      const lang = data?.settings.language ?? 'en';
+      const speechText =
+        lang === 'vi'
+          ? payload.leadMinutes > 0
+            ? `Còn ${payload.leadMinutes} phút nữa đến giờ: ${payload.title}`
+            : `Đến giờ: ${payload.title}`
+          : payload.leadMinutes > 0
+          ? `Starting in ${payload.leadMinutes} minutes: ${payload.title}`
+          : `Time for: ${payload.title}`;
+      playNotificationSound({
+        sound,
+        modeOverride: payload.soundMode,
+        speechText,
+        lang
+      }).catch(() => {});
+    });
+  }, [data?.settings.reminder.sound, data?.settings.language]);
+
+  // Block accidental Ctrl+A / Copy / Cut outside editable inputs
+  useEffect(() => {
+    const isEditable = (el: EventTarget | null): boolean => {
+      const node = el as HTMLElement | null;
+      if (!node || !node.tagName) return false;
+      return (
+        node.tagName === 'INPUT' ||
+        node.tagName === 'TEXTAREA' ||
+        node.tagName === 'SELECT' ||
+        node.isContentEditable
+      );
+    };
+    const onSelectAllGuard = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+        if (!isEditable(e.target) && !isEditable(document.activeElement)) {
+          e.preventDefault();
+        }
+      }
+    };
+    const onCopyOrCut = (e: ClipboardEvent) => {
+      if (!isEditable(e.target) && !isEditable(document.activeElement)) {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener('keydown', onSelectAllGuard, true);
+    document.addEventListener('copy', onCopyOrCut);
+    document.addEventListener('cut', onCopyOrCut);
+    return () => {
+      window.removeEventListener('keydown', onSelectAllGuard, true);
+      document.removeEventListener('copy', onCopyOrCut);
+      document.removeEventListener('cut', onCopyOrCut);
+    };
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      if (!data) return;
+      if (document.body.dataset.recordingShortcut === 'true') return;
+
+      const target = e.target as HTMLElement | null;
+      const isTyping = Boolean(
+        target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable)
+      );
+
+      const customShortcuts = data.settings.shortcuts as
+        | Partial<Record<ShortcutId, string>>
+        | undefined;
+
+      for (const def of DEFAULT_SHORTCUTS) {
+        const combo = getEffectiveShortcut(def.id, customShortcuts);
+        if (!combo) continue;
+        if (isTyping && !def.allowInInput && !comboHasModifier(combo)) continue;
+        if (!matchesShortcutEvent(e, combo)) continue;
+
         e.preventDefault();
-        setAiModalOpen((v) => !v);
+        switch (def.id) {
+          case 'nav.dashboard':
+            updateSettings({ activePage: 'dashboard' });
+            break;
+          case 'nav.schedule':
+            updateSettings({ activePage: 'today' });
+            break;
+          case 'nav.calendar':
+            updateSettings({ activePage: 'calendar' });
+            break;
+          case 'nav.settings':
+            setSettingsInitialTab('general');
+            updateSettings({ activePage: 'settings' });
+            break;
+          case 'nav.shortcuts':
+            setSettingsInitialTab('shortcuts');
+            updateSettings({ activePage: 'settings' });
+            break;
+          case 'schedule.today':
+            if (data.settings.activePage === 'today') {
+              setScheduleDate(getTodayString());
+            } else if (data.settings.activePage === 'calendar') {
+              window.dispatchEvent(new CustomEvent('ct:calendar-nav', { detail: 'today' }));
+            }
+            break;
+          case 'schedule.prev':
+            if (data.settings.activePage === 'today') {
+              setScheduleDate((prev) => addDays(prev, -7));
+            } else if (data.settings.activePage === 'calendar') {
+              window.dispatchEvent(new CustomEvent('ct:calendar-nav', { detail: 'prev' }));
+            }
+            break;
+          case 'schedule.next':
+            if (data.settings.activePage === 'today') {
+              setScheduleDate((prev) => addDays(prev, 7));
+            } else if (data.settings.activePage === 'calendar') {
+              window.dispatchEvent(new CustomEvent('ct:calendar-nav', { detail: 'next' }));
+            }
+            break;
+          case 'ai.toggle':
+            setAiModalOpen((v) => !v);
+            break;
+          case 'action.newTask':
+            setDayTaskModalState({
+              open: true,
+              initialDate:
+                data.settings.activePage === 'today' ? scheduleDate : getTodayString()
+            });
+            break;
+          case 'action.newTracker':
+            setTrackerModalState({ open: true });
+            break;
+          case 'action.newBreak':
+            setBreakModalState({ open: true });
+            break;
+          case 'theme.cycle': {
+            const order: Array<'light' | 'dark' | 'system'> = ['light', 'dark', 'system'];
+            const next =
+              order[(order.indexOf(data.settings.theme) + 1) % order.length];
+            updateSettings({ theme: next });
+            break;
+          }
+        }
+        return;
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [data, scheduleDate, updateSettings]);
   const [settingsInitialTab, setSettingsInitialTab] =
     useState<SettingsTab>('general');
   const [breakModalState, setBreakModalState] = useState<{
@@ -287,10 +464,7 @@ export default function App() {
         }}
         onEndTrackerToday={async (tracker) => {
           const todayStr = getTodayString();
-          await updateTracker({
-            ...tracker,
-            endDate: todayStr < tracker.startDate ? tracker.startDate : todayStr
-          });
+          await updateTracker(closeTrackerOnDate(tracker, todayStr));
         }}
         onDeleteTracker={async (id) => {
           await deleteTracker(id);
@@ -345,6 +519,8 @@ export default function App() {
             <TodayTimelineView
               data={data}
               selectedDate={scheduleDate}
+              highlightedDate={highlightedDate}
+              onClearHighlight={() => setHighlightedDate(null)}
               onChangeDate={setScheduleDate}
               onAddDayTask={(date, startTime, endTime) =>
                 setDayTaskModalState({
@@ -368,6 +544,9 @@ export default function App() {
               onUpdateDayTask={async (task) => {
                 await updateDayTask(task);
               }}
+              onDeleteDayTask={async (taskId) => {
+                await deleteDayTask(taskId);
+              }}
               onUpsertEntry={async (trackerId, date, value, note) => {
                 await upsertEntry({ trackerId, date, value, note });
               }}
@@ -383,6 +562,7 @@ export default function App() {
               onOpenDayDrawer={(date) => setDayDrawerDate(date)}
               onOpenDaySchedule={(date) => {
                 setScheduleDate(date);
+                setHighlightedDate(date);
                 handleSelectPage('today');
               }}
               onUpsertEntry={async (trackerId, date, value, note) => {
@@ -420,6 +600,7 @@ export default function App() {
               settings={data.settings}
               trackers={data.trackers}
               breaks={data.breaks ?? []}
+              customHolidays={data.customHolidays ?? []}
               appInfo={appInfo}
               initialTab={settingsInitialTab}
               onClose={() => handleSelectPage('dashboard')}
@@ -428,20 +609,7 @@ export default function App() {
               }}
               onResumeTracker={async (tracker) => {
                 const todayStr = getTodayString();
-                const existingGaps = tracker.pausedRanges ?? [];
-                const nextGaps = [...existingGaps];
-                if (tracker.endDate) {
-                  const gapFrom = addDays(tracker.endDate, 1);
-                  const gapTo = addDays(todayStr, -1);
-                  if (gapFrom <= gapTo) {
-                    nextGaps.push({ from: gapFrom, to: gapTo });
-                  }
-                }
-                await updateTracker({
-                  ...tracker,
-                  endDate: null,
-                  pausedRanges: nextGaps
-                });
+                await updateTracker(resumeTrackerOnDate(tracker, todayStr, null));
               }}
               onViewTracker={(id) => {
                 handleSelectPage('tracker', id);
@@ -453,6 +621,12 @@ export default function App() {
               onEditBreak={(bp) => setBreakModalState({ open: true, editing: bp })}
               onDeleteBreak={async (id) => {
                 await deleteBreak(id);
+              }}
+              onCreateCustomHoliday={async (input) => {
+                await createCustomHoliday(input);
+              }}
+              onDeleteCustomHoliday={async (id) => {
+                await deleteCustomHoliday(id);
               }}
               onImportIcs={handleOpenIcsImport}
               onDataImported={reloadData}
@@ -697,8 +871,34 @@ export default function App() {
         />
       )}
 
+      {activeTaskNotif && (
+        <TaskNotificationBanner
+          payload={activeTaskNotif}
+          onDismiss={() => {
+            stopNotificationSound();
+            setActiveTaskNotif(null);
+          }}
+          onStopSound={() => stopNotificationSound()}
+          onSnooze={(minutes) => {
+            stopNotificationSound();
+            window.api.snoozeTaskNotification?.(activeTaskNotif.taskId, minutes);
+            setActiveTaskNotif(null);
+          }}
+          onMarkDone={async () => {
+            stopNotificationSound();
+            const task = (data.dayTasks ?? []).find(
+              (dt) => dt.id === activeTaskNotif.taskId
+            );
+            setActiveTaskNotif(null);
+            if (task && !task.completed) {
+              await handleToggleDayTask(task);
+            }
+          }}
+        />
+      )}
+
       {icsError && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[70] px-4 py-2.5 rounded-xl text-xs font-semibold bg-rose-500 text-white shadow-lg">
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[70] px-4 py-2.5 rounded-xl text-xs font-semibold bg-rose-500 text-white shadow-lg animate-toast-in">
           {icsError}
         </div>
       )}

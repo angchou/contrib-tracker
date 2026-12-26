@@ -58,7 +58,7 @@ export const StatsCards: React.FC<StatsCardsProps> = ({ tracker, stats, year }) 
         return (
           <div
             key={i}
-            className="kpi-card rounded-2xl p-4 flex flex-col gap-2.5 animate-card-in"
+            className="kpi-card ui-card flex flex-col gap-2.5 animate-card-in"
             style={{ '--stagger': i } as React.CSSProperties}
           >
             <div className="flex items-center justify-between">

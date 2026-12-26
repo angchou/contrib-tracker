@@ -260,7 +260,7 @@ export const IcsImportModal: React.FC<IcsImportModalProps> = ({
                         </span>
                         {ev.isDuplicate && (
                           <span
-                            className="text-[10px] px-1.5 py-0.5 rounded-md font-semibold shrink-0"
+                            className="ui-chip px-1.5 py-0.5 font-semibold shrink-0"
                             style={{
                               backgroundColor: 'rgba(245, 158, 11, 0.16)',
                               color: 'rgb(217, 119, 6)'

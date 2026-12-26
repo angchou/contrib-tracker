@@ -1,4 +1,9 @@
-import { addDays, getTrackerRepeatDates } from '../shared/aggregations';
+import {
+  addDays,
+  closeTrackerOnDate,
+  getTrackerRepeatDates,
+  resumeTrackerOnDate
+} from '../shared/aggregations';
 import type { AiPlannedAction, AppData, DateRange } from '../shared/types';
 import type { LocalJsonStore } from './store';
 
@@ -243,11 +248,11 @@ export function applyAiActionsToStore(
           : action.trackerIds
               .map((id) => resolveId(id))
               .filter((id): id is string => Boolean(id));
-      if (trackerIds.length === 0) continue;
       store.createBreak({
         name: action.name,
         from: action.from,
         to: action.to,
+        segments: action.segments,
         trackerIds,
         note: action.note
       });
@@ -285,6 +290,7 @@ export function applyAiActionsToStore(
         ...(action.patch.name ? { name: action.patch.name } : {}),
         ...(action.patch.from ? { from: action.patch.from } : {}),
         ...(action.patch.to ? { to: action.patch.to } : {}),
+        ...(action.patch.segments ? { segments: action.patch.segments } : {}),
         ...(action.patch.note !== undefined ? { note: action.patch.note } : {}),
         trackerIds: Array.from(nextIds)
       });
@@ -293,6 +299,21 @@ export function applyAiActionsToStore(
 
     if (action.type === 'delete_break') {
       store.deleteBreak(action.breakId);
+      continue;
+    }
+
+    if (action.type === 'create_holiday') {
+      store.createCustomHoliday({
+        name: action.name,
+        date: action.date,
+        annual: action.annual,
+        note: action.note
+      });
+      continue;
+    }
+
+    if (action.type === 'delete_holiday') {
+      store.deleteCustomHoliday(action.holidayId);
       continue;
     }
 
@@ -335,10 +356,7 @@ export function applyAiActionsToStore(
       if (!targetId) continue;
       const existing = store.getData().trackers.find((t) => t.id === targetId);
       if (!existing) continue;
-      store.updateTracker({
-        ...existing,
-        endDate: action.endDate
-      });
+      store.updateTracker(closeTrackerOnDate(existing, action.endDate));
       continue;
     }
 
@@ -347,17 +365,13 @@ export function applyAiActionsToStore(
       if (!targetId) continue;
       const existing = store.getData().trackers.find((t) => t.id === targetId);
       if (!existing || !existing.endDate) continue;
-      const gapFrom = addDays(existing.endDate, 1);
-      const gapTo = addDays(action.resumeDate, -1);
-      const nextPaused = [...(existing.pausedRanges ?? [])];
-      if (gapFrom <= gapTo) {
-        nextPaused.push({ from: gapFrom, to: gapTo });
-      }
-      store.updateTracker({
-        ...existing,
-        endDate: action.newEndDate ?? null,
-        pausedRanges: nextPaused
-      });
+      store.updateTracker(
+        resumeTrackerOnDate(
+          existing,
+          action.resumeDate,
+          action.newEndDate ?? null
+        )
+      );
       continue;
     }
 

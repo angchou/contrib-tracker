@@ -1,20 +1,25 @@
 import fs from 'fs';
 import path from 'path';
 import {
+  computeTrackerDateBounds,
   getTodayString,
   isTrackerActiveOnDate,
   isTrackerDueOnDate
 } from '../shared/aggregations';
+import { getBreakSegments, getSegmentTrackerIds } from '../shared/holidays';
 import { entryKey } from '../shared/types';
 import type {
   AppData,
   AppSettings,
   BreakPeriod,
+  BreakSegment,
   ContributionEntry,
+  CustomHoliday,
   DayTask,
   Language,
   StorageMode,
   Tracker,
+  TrackerSegment,
   UserProfile
 } from '../shared/types';
 import {
@@ -198,7 +203,11 @@ export class LocalJsonStore {
         : this.data.settings.reminder,
       ai: partial.ai
         ? { ...this.data.settings.ai, ...partial.ai }
-        : this.data.settings.ai
+        : this.data.settings.ai,
+      shortcuts:
+        partial.shortcuts !== undefined
+          ? { ...partial.shortcuts }
+          : this.data.settings.shortcuts
     };
 
     if (
@@ -231,23 +240,51 @@ export class LocalJsonStore {
     }
   }
 
+  private normalizeTrackerSegments(
+    raw: TrackerSegment[] | undefined,
+    fallbackStart: string,
+    fallbackEnd: string | null
+  ): TrackerSegment[] {
+    const valid = (raw ?? [])
+      .filter(
+        (s) =>
+          DATE_RE.test(s.from) &&
+          (s.to === null || (DATE_RE.test(s.to) && s.to >= s.from))
+      )
+      .map((s) => ({
+        from: s.from,
+        to: s.to,
+        ...(s.label?.trim() ? { label: s.label.trim() } : {})
+      }))
+      .sort((a, b) => a.from.localeCompare(b.from));
+    if (valid.length > 0) return valid;
+    return [{ from: fallbackStart, to: fallbackEnd }];
+  }
+
   public createTracker(input: Omit<Tracker, 'id' | 'createdAt'>): AppData {
     const id = `trk-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-    const startDate =
+    const fallbackStart =
       input.startDate && DATE_RE.test(input.startDate)
         ? input.startDate
         : getTodayString();
-    const endDate =
-      input.endDate && DATE_RE.test(input.endDate) && input.endDate >= startDate
+    const fallbackEnd =
+      input.endDate && DATE_RE.test(input.endDate) && input.endDate >= fallbackStart
         ? input.endDate
         : null;
+    const activeSegments = this.normalizeTrackerSegments(
+      input.activeSegments,
+      fallbackStart,
+      fallbackEnd
+    );
+    const bounds = computeTrackerDateBounds(activeSegments);
     const tracker: Tracker = {
       ...input,
       id,
       name: input.name.trim() || 'Untitled',
       activeDays: sanitizeActiveDays(input.activeDays),
-      startDate,
-      endDate,
+      startDate: bounds.startDate,
+      endDate: bounds.endDate,
+      activeSegments,
       thresholds: sanitizeThresholds(input.thresholds),
       weeklyTarget: sanitizeOptionalTarget(input.weeklyTarget),
       monthlyTarget: sanitizeOptionalTarget(input.monthlyTarget),
@@ -277,23 +314,62 @@ export class LocalJsonStore {
         }
       }
     }
-    const startDate =
+    const clampedStart =
       earliestEntryDate && requestedStart > earliestEntryDate
         ? earliestEntryDate
         : requestedStart;
 
-    const endDate =
+    const requestedEnd =
       tracker.endDate &&
       DATE_RE.test(tracker.endDate) &&
-      tracker.endDate >= startDate
+      tracker.endDate >= clampedStart
         ? tracker.endDate
         : null;
+
+    let activeSegments: TrackerSegment[] | undefined;
+    if (tracker.activeSegments && tracker.activeSegments.length > 0) {
+      const segsUnchanged =
+        JSON.stringify(tracker.activeSegments) ===
+        JSON.stringify(existingTracker.activeSegments ?? []);
+      const boundsChanged =
+        tracker.startDate !== existingTracker.startDate ||
+        (tracker.endDate ?? null) !== (existingTracker.endDate ?? null);
+
+      const normalized = this.normalizeTrackerSegments(
+        tracker.activeSegments,
+        clampedStart,
+        requestedEnd
+      );
+      if (segsUnchanged && boundsChanged) {
+        normalized[0] = { ...normalized[0], from: clampedStart };
+        const lastIdx = normalized.length - 1;
+        normalized[lastIdx] = {
+          ...normalized[lastIdx],
+          to:
+            requestedEnd && requestedEnd >= normalized[lastIdx].from
+              ? requestedEnd
+              : requestedEnd === null
+                ? null
+                : normalized[lastIdx].from
+        };
+      }
+      if (earliestEntryDate && normalized[0].from > earliestEntryDate) {
+        normalized[0] = { ...normalized[0], from: earliestEntryDate };
+      }
+      activeSegments = normalized;
+    }
+
+    const bounds = activeSegments
+      ? computeTrackerDateBounds(activeSegments)
+      : { startDate: clampedStart, endDate: requestedEnd };
+
     const nextTracker: Tracker = {
       ...tracker,
       name: tracker.name.trim() || existingTracker.name,
       activeDays: sanitizeActiveDays(tracker.activeDays),
-      startDate,
-      endDate,
+      startDate: bounds.startDate,
+      endDate: bounds.endDate,
+      ...(activeSegments ? { activeSegments } : {}),
       thresholds: sanitizeThresholds(tracker.thresholds),
       weeklyTarget: sanitizeOptionalTarget(tracker.weeklyTarget),
       monthlyTarget: sanitizeOptionalTarget(tracker.monthlyTarget)
@@ -438,6 +514,9 @@ export class LocalJsonStore {
           allDay,
           completed: existing.completed || Boolean(input.completed),
           palette: input.palette || existing.palette,
+          notifyEnabled: allDay ? undefined : input.notifyEnabled,
+          notifyLeadMinutes: allDay ? undefined : input.notifyLeadMinutes,
+          notifySoundMode: allDay ? undefined : input.notifySoundMode,
           updatedAt: now
         };
         return this.persist();
@@ -455,6 +534,9 @@ export class LocalJsonStore {
       allDay,
       completed: Boolean(input.completed),
       palette: input.palette || this.data.profile.accentColor || 'sage',
+      notifyEnabled: allDay ? undefined : input.notifyEnabled,
+      notifyLeadMinutes: allDay ? undefined : input.notifyLeadMinutes,
+      notifySoundMode: allDay ? undefined : input.notifySoundMode,
       createdAt: now,
       updatedAt: now
     };
@@ -515,6 +597,9 @@ export class LocalJsonStore {
       allDay,
       completed: Boolean(task.completed),
       palette: task.palette || existing.palette,
+      notifyEnabled: allDay ? undefined : task.notifyEnabled,
+      notifyLeadMinutes: allDay ? undefined : task.notifyLeadMinutes,
+      notifySoundMode: allDay ? undefined : task.notifySoundMode,
       updatedAt: new Date().toISOString()
     };
     return this.persist();
@@ -564,6 +649,9 @@ export class LocalJsonStore {
             allDay,
             completed: existing.completed || Boolean(input.completed),
             palette: input.palette || existing.palette,
+            notifyEnabled: allDay ? undefined : input.notifyEnabled,
+            notifyLeadMinutes: allDay ? undefined : input.notifyLeadMinutes,
+            notifySoundMode: allDay ? undefined : input.notifySoundMode,
             updatedAt: now
           };
           changed = true;
@@ -582,6 +670,9 @@ export class LocalJsonStore {
         allDay,
         completed: Boolean(input.completed),
         palette: input.palette || this.data.profile.accentColor || 'sage',
+        notifyEnabled: allDay ? undefined : input.notifyEnabled,
+        notifyLeadMinutes: allDay ? undefined : input.notifyLeadMinutes,
+        notifySoundMode: allDay ? undefined : input.notifySoundMode,
         createdAt: now,
         updatedAt: now
       });
@@ -603,19 +694,51 @@ export class LocalJsonStore {
 
   private syncBreaksAndPruneTasks(): void {
     const validTrackerIds = new Set(this.data.trackers.map((t) => t.id));
-    this.data.breaks = (this.data.breaks ?? []).map((bp) => ({
-      ...bp,
-      trackerIds: Array.from(
+    this.data.breaks = (this.data.breaks ?? []).map((bp) => {
+      const normalizedSegs = bp.segments?.map((seg) =>
+        Array.isArray(seg.trackerIds)
+          ? {
+              ...seg,
+              trackerIds: Array.from(
+                new Set(seg.trackerIds.filter((tid) => validTrackerIds.has(tid)))
+              )
+            }
+          : seg
+      );
+      const baseTrackerIds = Array.from(
         new Set(bp.trackerIds.filter((tid) => validTrackerIds.has(tid)))
-      )
-    }));
+      );
+      const hasPerSeg = Boolean(
+        normalizedSegs && normalizedSegs.some((s) => Array.isArray(s.trackerIds))
+      );
+      const unionTrackerIds = hasPerSeg
+        ? Array.from(
+            new Set(
+              (normalizedSegs ?? []).flatMap((s) =>
+                Array.isArray(s.trackerIds) ? s.trackerIds : baseTrackerIds
+              )
+            )
+          )
+        : baseTrackerIds;
+      return {
+        ...bp,
+        ...(normalizedSegs ? { segments: normalizedSegs } : {}),
+        trackerIds: unionTrackerIds
+      };
+    });
 
     const trackerById = new Map<string, Tracker>();
     for (const tr of this.data.trackers) {
       const manualRanges = (tr.pausedRanges ?? []).filter((r) => !r.breakId);
-      const breakRanges = this.data.breaks
-        .filter((bp) => bp.trackerIds.includes(tr.id))
-        .map((bp) => ({ from: bp.from, to: bp.to, breakId: bp.id }));
+      const breakRanges = this.data.breaks.flatMap((bp) =>
+        getBreakSegments(bp)
+          .filter((seg) => getSegmentTrackerIds(bp, seg).includes(tr.id))
+          .map((seg) => ({
+            from: seg.from,
+            to: seg.to,
+            breakId: bp.id
+          }))
+      );
       tr.pausedRanges = [...manualRanges, ...breakRanges];
       trackerById.set(tr.id, tr);
     }
@@ -632,17 +755,41 @@ export class LocalJsonStore {
     });
   }
 
+  private normalizeBreakSegments(
+    input: Pick<BreakPeriod, 'from' | 'to' | 'segments'>
+  ): BreakSegment[] {
+    const raw =
+      input.segments && input.segments.length > 0
+        ? input.segments
+        : [{ from: input.from, to: input.to }];
+    return raw
+      .filter((s) => DATE_RE.test(s.from) && DATE_RE.test(s.to) && s.from <= s.to)
+      .map((s) => ({
+        from: s.from,
+        to: s.to,
+        ...(s.label?.trim() ? { label: s.label.trim() } : {}),
+        ...(Array.isArray(s.trackerIds)
+          ? { trackerIds: Array.from(new Set(s.trackerIds)) }
+          : {})
+      }))
+      .sort((a, b) => a.from.localeCompare(b.from));
+  }
+
   public createBreak(
     input: Omit<BreakPeriod, 'id' | 'createdAt' | 'updatedAt'>
   ): AppData {
-    if (
-      !input.name.trim() ||
-      !DATE_RE.test(input.from) ||
-      !DATE_RE.test(input.to) ||
-      input.from > input.to
-    ) {
+    const segments = this.normalizeBreakSegments(input);
+    if (!input.name.trim() || segments.length === 0) {
       return this.getData();
     }
+    const minFrom = segments.reduce(
+      (acc, s) => (s.from < acc ? s.from : acc),
+      segments[0].from
+    );
+    const maxTo = segments.reduce(
+      (acc, s) => (s.to > acc ? s.to : acc),
+      segments[0].to
+    );
     const validTrackerIds = new Set(this.data.trackers.map((t) => t.id));
     const trackerIds = Array.from(
       new Set((input.trackerIds ?? []).filter((id) => validTrackerIds.has(id)))
@@ -651,8 +798,9 @@ export class LocalJsonStore {
     const bp: BreakPeriod = {
       id: `brk-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       name: input.name.trim(),
-      from: input.from,
-      to: input.to,
+      from: minFrom,
+      to: maxTo,
+      segments,
       trackerIds,
       note: input.note?.trim() || undefined,
       createdAt: now,
@@ -667,14 +815,18 @@ export class LocalJsonStore {
     const list = this.data.breaks ?? [];
     const idx = list.findIndex((b) => b.id === bp.id);
     if (idx === -1) return this.getData();
-    if (
-      !bp.name.trim() ||
-      !DATE_RE.test(bp.from) ||
-      !DATE_RE.test(bp.to) ||
-      bp.from > bp.to
-    ) {
+    const segments = this.normalizeBreakSegments(bp);
+    if (!bp.name.trim() || segments.length === 0) {
       return this.getData();
     }
+    const minFrom = segments.reduce(
+      (acc, s) => (s.from < acc ? s.from : acc),
+      segments[0].from
+    );
+    const maxTo = segments.reduce(
+      (acc, s) => (s.to > acc ? s.to : acc),
+      segments[0].to
+    );
     const validTrackerIds = new Set(this.data.trackers.map((t) => t.id));
     const trackerIds = Array.from(
       new Set((bp.trackerIds ?? []).filter((id) => validTrackerIds.has(id)))
@@ -682,8 +834,9 @@ export class LocalJsonStore {
     list[idx] = {
       ...list[idx],
       name: bp.name.trim(),
-      from: bp.from,
-      to: bp.to,
+      from: minFrom,
+      to: maxTo,
+      segments,
       trackerIds,
       note: bp.note?.trim() || undefined,
       updatedAt: new Date().toISOString()
@@ -696,6 +849,51 @@ export class LocalJsonStore {
   public deleteBreak(breakId: string): AppData {
     this.data.breaks = (this.data.breaks ?? []).filter((b) => b.id !== breakId);
     this.syncBreaksAndPruneTasks();
+    return this.persist();
+  }
+
+  public createCustomHoliday(
+    input: Omit<CustomHoliday, 'id' | 'createdAt' | 'updatedAt'>
+  ): AppData {
+    if (!input.name.trim() || !DATE_RE.test(input.date)) {
+      return this.getData();
+    }
+    const now = new Date().toISOString();
+    const hol: CustomHoliday = {
+      id: `hol-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      name: input.name.trim(),
+      date: input.date,
+      annual: Boolean(input.annual),
+      note: input.note?.trim() || undefined,
+      createdAt: now,
+      updatedAt: now
+    };
+    this.data.customHolidays = [...(this.data.customHolidays ?? []), hol];
+    return this.persist();
+  }
+
+  public updateCustomHoliday(hol: CustomHoliday): AppData {
+    const list = this.data.customHolidays ?? [];
+    const idx = list.findIndex((h) => h.id === hol.id);
+    if (idx === -1 || !hol.name.trim() || !DATE_RE.test(hol.date)) {
+      return this.getData();
+    }
+    list[idx] = {
+      ...list[idx],
+      name: hol.name.trim(),
+      date: hol.date,
+      annual: Boolean(hol.annual),
+      note: hol.note?.trim() || undefined,
+      updatedAt: new Date().toISOString()
+    };
+    this.data.customHolidays = list;
+    return this.persist();
+  }
+
+  public deleteCustomHoliday(holidayId: string): AppData {
+    this.data.customHolidays = (this.data.customHolidays ?? []).filter(
+      (h) => h.id !== holidayId
+    );
     return this.persist();
   }
 

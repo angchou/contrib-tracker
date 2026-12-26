@@ -1,17 +1,27 @@
-import { isTrackerDueOnDate } from './aggregations';
+import {
+  computeTrackerDateBounds,
+  isTrackerDueOnDate
+} from './aggregations';
 import { PALETTE_IDS } from './palettes';
+import { normalizeCombo, VALID_SHORTCUT_IDS } from './shortcuts';
 import { entryKey } from './types';
 import type {
   AiSettings,
   AppData,
   AppSettings,
   BreakPeriod,
+  BreakSegment,
+  BuiltinChimeId,
   ContributionEntry,
+  CustomHoliday,
   DayTask,
   Language,
+  NotificationSoundMode,
+  NotificationSoundSettings,
   PaletteId,
   ReminderSettings,
   Tracker,
+  TrackerSegment,
   UserProfile,
   ZoomLevel
 } from './types';
@@ -19,6 +29,22 @@ import type {
 export const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 export const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 export const ALL_WEEKDAYS = [1, 2, 3, 4, 5, 6, 0];
+
+function normalizeShortcutsMap(raw: unknown): Record<string, string> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!VALID_SHORTCUT_IDS.has(k) || typeof v !== 'string') continue;
+    const trimmed = v.trim();
+    if (trimmed === '') {
+      out[k] = '';
+    } else {
+      const norm = normalizeCombo(trimmed);
+      if (norm) out[k] = norm;
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
 
 export function getLocalTodayString(now: Date = new Date()): string {
   const y = now.getFullYear();
@@ -62,13 +88,27 @@ export function createDefaultProfile(lang: Language): UserProfile {
   };
 }
 
+export function createDefaultSoundSettings(): NotificationSoundSettings {
+  return {
+    mode: 'chime',
+    chimeId: 'bell',
+    volume: 0.75,
+    loop: false,
+    voiceChimeBefore: true,
+    voiceRate: 1
+  };
+}
+
 export function createDefaultReminder(): ReminderSettings {
   return {
     enabled: false,
     time: '20:00',
     daysOfWeek: [1, 2, 3, 4, 5, 6, 0],
     onlyIfIncomplete: true,
-    minimizeToTray: true
+    minimizeToTray: true,
+    taskNotificationsEnabled: true,
+    defaultTaskLeadMinutes: 0,
+    sound: createDefaultSoundSettings()
   };
 }
 
@@ -110,6 +150,7 @@ export function createDefaultAppData(lang: Language = 'en'): AppData {
       theme: 'dark',
       zoom: 100,
       showCalendarDots: true,
+      showInternationalHolidays: true,
       weekStart: 1,
       activePage: 'dashboard',
       activeTrackerId: '',
@@ -122,7 +163,8 @@ export function createDefaultAppData(lang: Language = 'en'): AppData {
     trackers: [],
     entries: {},
     dayTasks: [],
-    breaks: []
+    breaks: [],
+    customHolidays: []
   };
 }
 
@@ -216,14 +258,40 @@ export function validateAndNormalizeAppData(raw: unknown): {
           )
       : [];
 
+    const rawActiveSegments = Array.isArray(t.activeSegments)
+      ? t.activeSegments
+          .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
+          .map((s) => ({
+            from: typeof s.from === 'string' && DATE_RE.test(s.from) ? s.from : '',
+            to:
+              s.to === null || s.to === undefined || s.to === ''
+                ? null
+                : typeof s.to === 'string' && DATE_RE.test(s.to)
+                  ? s.to
+                  : null,
+            ...(typeof s.label === 'string' && s.label.trim()
+              ? { label: s.label.trim() }
+              : {})
+          }))
+          .filter((s) => s.from && (s.to === null || s.to >= s.from))
+          .sort((a, b) => a.from.localeCompare(b.from))
+      : [];
+
+    const activeSegments: TrackerSegment[] | undefined =
+      rawActiveSegments.length > 0 ? rawActiveSegments : undefined;
+    const syncedBounds = activeSegments
+      ? computeTrackerDateBounds(activeSegments)
+      : { startDate, endDate };
+
     trackers.push({
       id,
       name,
       description: typeof t.description === 'string' ? t.description : '',
       mode: t.mode === 'boolean' ? 'boolean' : 'count',
       activeDays: sanitizeActiveDays(t.activeDays, t.cadence, normalizedWeekStart),
-      startDate,
-      endDate,
+      startDate: syncedBounds.startDate,
+      endDate: syncedBounds.endDate,
+      ...(activeSegments ? { activeSegments } : {}),
       pausedRanges,
       unit: typeof t.unit === 'string' ? t.unit : '',
       palette: isPaletteId(t.palette) ? t.palette : 'sage',
@@ -312,6 +380,45 @@ export function validateAndNormalizeAppData(raw: unknown): {
         .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
     : [1, 2, 3, 4, 5, 6, 0];
 
+  const rawSound = (rawReminder.sound && typeof rawReminder.sound === 'object'
+    ? rawReminder.sound
+    : {}) as Record<string, unknown>;
+  const validSoundModes: NotificationSoundMode[] = ['silent', 'chime', 'custom', 'voice'];
+  const validChimes: BuiltinChimeId[] = ['bell', 'chime', 'marimba', 'ping'];
+  const soundMode: NotificationSoundMode = validSoundModes.includes(
+    rawSound.mode as NotificationSoundMode
+  )
+    ? (rawSound.mode as NotificationSoundMode)
+    : 'chime';
+  const chimeId: BuiltinChimeId = validChimes.includes(
+    rawSound.chimeId as BuiltinChimeId
+  )
+    ? (rawSound.chimeId as BuiltinChimeId)
+    : 'bell';
+  const rawVol = Number(rawSound.volume);
+  const rawRate = Number(rawSound.voiceRate);
+  const sound: NotificationSoundSettings = {
+    mode: soundMode,
+    chimeId,
+    customFilePath:
+      typeof rawSound.customFilePath === 'string' && rawSound.customFilePath.trim()
+        ? rawSound.customFilePath.trim()
+        : undefined,
+    customFileName:
+      typeof rawSound.customFileName === 'string' && rawSound.customFileName.trim()
+        ? rawSound.customFileName.trim()
+        : undefined,
+    volume: Number.isFinite(rawVol) ? Math.min(1, Math.max(0, rawVol)) : 0.75,
+    loop: Boolean(rawSound.loop),
+    voiceChimeBefore:
+      rawSound.voiceChimeBefore === undefined
+        ? true
+        : Boolean(rawSound.voiceChimeBefore),
+    voiceRate: Number.isFinite(rawRate) ? Math.min(1.4, Math.max(0.7, rawRate)) : 1
+  };
+  const rawLead = Number(rawReminder.defaultTaskLeadMinutes);
+  const defaultTaskLeadMinutes = [0, 5, 10, 15, 30].includes(rawLead) ? rawLead : 0;
+
   const reminder: ReminderSettings = {
     enabled: Boolean(rawReminder.enabled),
     time:
@@ -331,7 +438,13 @@ export function validateAndNormalizeAppData(raw: unknown): {
       typeof rawReminder.lastNotifiedDate === 'string' &&
       DATE_RE.test(rawReminder.lastNotifiedDate)
         ? rawReminder.lastNotifiedDate
-        : undefined
+        : undefined,
+    taskNotificationsEnabled:
+      rawReminder.taskNotificationsEnabled === undefined
+        ? true
+        : Boolean(rawReminder.taskNotificationsEnabled),
+    defaultTaskLeadMinutes,
+    sound
   };
 
   const activeTrackerId =
@@ -380,6 +493,10 @@ export function validateAndNormalizeAppData(raw: unknown): {
       rawSettings.showCalendarDots === undefined
         ? true
         : Boolean(rawSettings.showCalendarDots),
+    showInternationalHolidays:
+      rawSettings.showInternationalHolidays === undefined
+        ? true
+        : Boolean(rawSettings.showInternationalHolidays),
     weekStart: rawSettings.weekStart === 0 ? 0 : 1,
     activePage:
       rawSettings.activePage === 'today' ||
@@ -398,8 +515,10 @@ export function validateAndNormalizeAppData(raw: unknown): {
       rawSettings.onboardingCompleted === undefined
         ? true
         : Boolean(rawSettings.onboardingCompleted),
+    reduceMotion: Boolean(rawSettings.reduceMotion),
     reminder,
-    ai
+    ai,
+    shortcuts: normalizeShortcutsMap(rawSettings.shortcuts)
   };
 
   const trackerById = new Map(trackers.map((t) => [t.id, t]));
@@ -418,10 +537,52 @@ export function validateAndNormalizeAppData(raw: unknown): {
         typeof bp.from === 'string' && DATE_RE.test(bp.from) ? bp.from : '';
       const to =
         typeof bp.to === 'string' && DATE_RE.test(bp.to) ? bp.to : '';
-      if (!id || !name || !from || !to || from > to || seenBreakIds.has(id)) {
+      const rawSegments = Array.isArray(bp.segments)
+        ? bp.segments
+            .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
+            .map((s) => {
+              const segTrackerIds = Array.isArray(s.trackerIds)
+                ? Array.from(
+                    new Set(
+                      s.trackerIds.filter(
+                        (tid): tid is string =>
+                          typeof tid === 'string' && trackerById.has(tid)
+                      )
+                    )
+                  )
+                : undefined;
+              return {
+                from: typeof s.from === 'string' && DATE_RE.test(s.from) ? s.from : '',
+                to: typeof s.to === 'string' && DATE_RE.test(s.to) ? s.to : '',
+                ...(typeof s.label === 'string' && s.label.trim()
+                  ? { label: s.label.trim() }
+                  : {}),
+                ...(segTrackerIds !== undefined ? { trackerIds: segTrackerIds } : {})
+              };
+            })
+            .filter((s) => s.from && s.to && s.from <= s.to)
+            .sort((a, b) => a.from.localeCompare(b.from))
+        : [];
+
+      const segments: BreakSegment[] =
+        rawSegments.length > 0
+          ? rawSegments
+          : from && to && from <= to
+            ? [{ from, to }]
+            : [];
+
+      if (!id || !name || segments.length === 0 || seenBreakIds.has(id)) {
         continue;
       }
       seenBreakIds.add(id);
+      const minFrom = segments.reduce(
+        (acc, s) => (s.from < acc ? s.from : acc),
+        segments[0].from
+      );
+      const maxTo = segments.reduce(
+        (acc, s) => (s.to > acc ? s.to : acc),
+        segments[0].to
+      );
       const trackerIds = Array.isArray(bp.trackerIds)
         ? Array.from(
             new Set(
@@ -435,8 +596,9 @@ export function validateAndNormalizeAppData(raw: unknown): {
       breaks.push({
         id,
         name,
-        from,
-        to,
+        from: minFrom,
+        to: maxTo,
+        segments,
         trackerIds,
         note:
           typeof bp.note === 'string' && bp.note.trim()
@@ -456,10 +618,44 @@ export function validateAndNormalizeAppData(raw: unknown): {
 
   for (const tr of trackers) {
     const manualRanges = (tr.pausedRanges ?? []).filter((r) => !r.breakId);
-    const breakRanges = breaks
-      .filter((bp) => bp.trackerIds.includes(tr.id))
-      .map((bp) => ({ from: bp.from, to: bp.to, breakId: bp.id }));
+    const breakRanges = breaks.flatMap((bp) =>
+      (bp.segments && bp.segments.length > 0
+        ? bp.segments
+        : [{ from: bp.from, to: bp.to }]
+      )
+        .filter((seg) =>
+          (Array.isArray(seg.trackerIds) ? seg.trackerIds : bp.trackerIds).includes(
+            tr.id
+          )
+        )
+        .map((seg) => ({ from: seg.from, to: seg.to, breakId: bp.id }))
+    );
     tr.pausedRanges = [...manualRanges, ...breakRanges];
+  }
+
+  const customHolidays: CustomHoliday[] = [];
+  if (Array.isArray(obj.customHolidays)) {
+    const seenHolIds = new Set<string>();
+    for (const rawHol of obj.customHolidays) {
+      if (!rawHol || typeof rawHol !== 'object') continue;
+      const h = rawHol as Record<string, unknown>;
+      const id = typeof h.id === 'string' && h.id.trim() ? h.id.trim() : '';
+      const name = typeof h.name === 'string' && h.name.trim() ? h.name.trim() : '';
+      const date = typeof h.date === 'string' && DATE_RE.test(h.date) ? h.date : '';
+      if (!id || !name || !date || seenHolIds.has(id)) continue;
+      seenHolIds.add(id);
+      customHolidays.push({
+        id,
+        name,
+        date,
+        annual: Boolean(h.annual),
+        note: typeof h.note === 'string' && h.note.trim() ? h.note.trim() : undefined,
+        createdAt:
+          typeof h.createdAt === 'string' ? h.createdAt : new Date().toISOString(),
+        updatedAt:
+          typeof h.updatedAt === 'string' ? h.updatedAt : new Date().toISOString()
+      });
+    }
   }
 
   const dayTasks: DayTask[] = [];
@@ -504,6 +700,8 @@ export function validateAndNormalizeAppData(raw: unknown): {
           ? dt.endTime
           : undefined;
       const allDay = dt.allDay === true || (!startTime && !endTime);
+      const taskLead = Number(dt.notifyLeadMinutes);
+      const validTaskSoundModes: NotificationSoundMode[] = ['silent', 'chime', 'custom', 'voice'];
       const normalizedTask: DayTask = {
         id,
         date,
@@ -518,6 +716,17 @@ export function validateAndNormalizeAppData(raw: unknown): {
         allDay,
         completed,
         palette: isPaletteId(dt.palette) ? dt.palette : 'sage',
+        notifyEnabled:
+          dt.notifyEnabled === undefined ? undefined : Boolean(dt.notifyEnabled),
+        notifyLeadMinutes:
+          dt.notifyLeadMinutes !== undefined && [0, 5, 10, 15, 30].includes(taskLead)
+            ? taskLead
+            : undefined,
+        notifySoundMode: validTaskSoundModes.includes(
+          dt.notifySoundMode as NotificationSoundMode
+        )
+          ? (dt.notifySoundMode as NotificationSoundMode)
+          : undefined,
         createdAt:
           typeof dt.createdAt === 'string'
             ? dt.createdAt
@@ -553,7 +762,8 @@ export function validateAndNormalizeAppData(raw: unknown): {
       trackers,
       entries,
       dayTasks,
-      breaks
+      breaks,
+      customHolidays
     }
   };
 }
