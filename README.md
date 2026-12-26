@@ -1,28 +1,55 @@
 # ContribTracker
 
-Ứng dụng desktop chạy **100% local** (hỗ trợ **Windows `.exe`** & **Linux `AppImage` / `.deb`**) giúp theo dõi mức độ đóng góp công việc hằng ngày/tuần/tháng kiểu GitHub Contribution Graph.
+A local-first desktop habit, contribution, and schedule tracker built with Electron, React, TypeScript, and Tailwind CSS. Track daily consistency with GitHub-style heatmaps, organize your week in a visual calendar, and configure your workspace with a built-in AI assistant — all stored locally on your machine.
 
-## Tính năng chính
+## Key Features
 
-- **Dashboard tổng hợp & Lịch tổng hợp (Overall Calendar):** Gom toàn bộ công việc vào một heatmap tổng và một lịch tháng đồng nhất.
-- **Theo dõi linh hoạt từng công việc:**
-  - Chế độ **Đếm số lượng (`count`)**: tuỳ chỉnh 4 ngưỡng để màu đậm dần theo khối lượng.
-  - Chế độ **Có / Không (`boolean`)**: đánh dấu nhị phân hôm đó có đóng góp hay không.
-  - Xem chi tiết theo **Ngày (Heatmap 52 tuần)**, **Tuần**, và **Tháng**.
-- **Custom Profile cá nhân local:** Tuỳ biến tên, `@handle`, mục tiêu, avatar (chữ cái / emoji / ảnh local) và màu nhấn ứng dụng.
-- **System Tray & Nhắc nhở hằng ngày:** Thu gọn xuống khay hệ thống, ghi nhanh từ menu chuột phải, và nhắc nhở desktop theo giờ hẹn.
-- **Song ngữ Việt / Anh (`vi` / `en`)** & **Light / Dark / System mode** với bộ font hiện đại đóng gói offline (`Be Vietnam Pro`, `Bricolage Grotesque`, `JetBrains Mono`).
-- **Lưu trữ Local & Portable:** Ghi file JSON an toàn (atomic write + tự động backup hằng ngày), hỗ trợ Portable mode lưu `data.json` cạnh file chạy, Import/Export JSON & CSV.
+- **Heatmaps & Analytics Dashboard**: GitHub-style contribution heatmaps (day, week, and month views) with streaks, completion rates, and quick check-ins.
+- **Weekly Schedule (7-Day Grid)**: Drag-and-drop timeline with 30-minute snapping, drag-to-create tasks, resize blocks, all-day tasks, break banners, and sidebar tracker scheduling.
+- **Overall Calendar**: Unified monthly calendar combining tracker due dots, Tracker Time blocks (merged star indicator), standalone day tasks, and break periods — with tracker filtering and Shift+Click jump to the weekly schedule.
+- **Flexible Trackers & Breaks**: Boolean (Yes/No) or count-based trackers with active weekdays, start/end dates, automatic end-date handling, resume with preserved paused gaps, and independent Break periods that automatically prune uncompleted Tracker Time.
+- **Built-in AI Assistant (`Ctrl+K`)**: Sliding right-side chat drawer supporting **Google Gemini** and **OpenAI-compatible / local Ollama** endpoints. Includes context-aware planning, duplicate prevention, impact warnings, 1-click Undo, 20 system actions, and 8 quick slash skills (`/review-week`, `/plan-today`, `/auto-schedule`, `/catch-up`, `/check-conflicts`, `/tidy`, `/new-habit`, `/break`).
+- **Google Calendar `.ics` Import**: Zero-dependency RFC 5545 parser with preview and duplicate detection.
+- **Local-First & Bilingual**: 100% local JSON storage (with JSON/CSV backup & restore), encrypted API key storage via Electron `safeStorage`, light/dark/system themes, Vietnamese & English UI, system tray, and daily reminders.
+- **Auto-Updates**: Integrated `electron-updater` via GitHub Releases with automated cross-platform builds (Windows & Linux).
 
-## Lệnh phát triển & đóng gói
+## Download
+
+Prebuilt installers are published to [GitHub Releases](https://github.com/angchou/contrib-tracker/releases/latest):
+
+- **Windows**: `ContribTracker-*-win-x64.exe` (NSIS installer, supports auto-update) or portable `.exe`
+- **Linux**: `.pacman` (Arch/CachyOS), `.deb` (Ubuntu/Debian), or `.AppImage` (supports auto-update)
+
+## Development
 
 ```bash
 npm install
-npm run dev          # Chạy ứng dụng chế độ phát triển
-npm run test         # Chạy unit test (Vitest)
-npm run typecheck    # Kiểm tra kiểu TypeScript
-npm run build        # Build production bundle
-npm run dist:linux   # Đóng gói Linux (AppImage & .deb)
-npm run dist:win     # Đóng gói Windows (NSIS .exe & Portable .exe)
-npm run dist:all     # Đóng gói cả Linux và Windows
+npm run dev
 ```
+
+### Scripts
+
+```bash
+npm run typecheck   # Type-check main and renderer
+npm run test        # Run Vitest unit tests
+npm run build       # Build production bundles
+npm run dist:linux  # Package Linux AppImage, deb, pacman
+npm run dist:win    # Package Windows NSIS & portable installers
+```
+
+## Releasing a New Version
+
+Bump the `version` in `package.json`, then commit and push a `v*` tag:
+
+```bash
+git add .
+git commit -m "release: v1.0.1"
+git tag v1.0.1
+git push && git push --tags
+```
+
+GitHub Actions automatically tests, builds for Windows and Linux, and publishes the release assets with auto-update metadata.
+
+## License
+
+MIT
