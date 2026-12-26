@@ -1,6 +1,25 @@
 # ContribTracker
 
+![Latest Release](https://img.shields.io/github/v/release/angchou/contrib-tracker?style=flat-square&color=22c55e)
+![Downloads](https://img.shields.io/github/downloads/angchou/contrib-tracker/total?style=flat-square&color=3b82f6)
+![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-64748b?style=flat-square)
+![License](https://img.shields.io/badge/license-MIT-a855f7?style=flat-square)
+
 A local-first desktop habit, contribution, and schedule tracker built with Electron, React, TypeScript, and Tailwind CSS. Track daily consistency with GitHub-style heatmaps, organize your week in a visual calendar, and configure your workspace with a built-in AI assistant — all stored locally on your machine.
+
+## Download
+
+Go to **[Latest Release](https://github.com/angchou/contrib-tracker/releases/latest)** to download the installer for your OS, or browse **[All Versions](https://github.com/angchou/contrib-tracker/releases)**.
+
+| Platform | File | Notes |
+| :--- | :--- | :--- |
+| **Windows (Installer)** | `ContribTracker-*-win-x64.exe` | Recommended — Start Menu & Desktop shortcut, **auto-update** |
+| **Windows (Portable)** | `ContribTracker-*-win-portable-x64.exe` | No install required, run directly |
+| **Linux (Arch / CachyOS)** | `ContribTracker-*-linux-x64.pacman` | Install with `sudo pacman -U <file>` |
+| **Linux (Ubuntu / Debian)** | `ContribTracker-*-linux-amd64.deb` | Install with `sudo apt install ./<file>` |
+| **Linux (Universal)** | `ContribTracker-*-linux-x86_64.AppImage` | Works on most distros, **auto-update** |
+
+> **Tip:** To pick an older version, open **[All Versions](https://github.com/angchou/contrib-tracker/releases)** and expand **Assets** under the version you want.
 
 ## Key Features
 
@@ -12,13 +31,6 @@ A local-first desktop habit, contribution, and schedule tracker built with Elect
 - **Google Calendar `.ics` Import**: Zero-dependency RFC 5545 parser with preview and duplicate detection.
 - **Local-First & Bilingual**: 100% local JSON storage (with JSON/CSV backup & restore), encrypted API key storage via Electron `safeStorage`, light/dark/system themes, Vietnamese & English UI, system tray, and daily reminders.
 - **Auto-Updates**: Integrated `electron-updater` via GitHub Releases with automated cross-platform builds (Windows & Linux).
-
-## Download
-
-Prebuilt installers are published to [GitHub Releases](https://github.com/angchou/contrib-tracker/releases/latest):
-
-- **Windows**: `ContribTracker-*-win-x64.exe` (NSIS installer, supports auto-update) or portable `.exe`
-- **Linux**: `.pacman` (Arch/CachyOS), `.deb` (Ubuntu/Debian), or `.AppImage` (supports auto-update)
 
 ## Development
 
