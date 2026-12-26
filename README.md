@@ -15,7 +15,6 @@ Go to **[Latest Release](https://github.com/angchou/contrib-tracker/releases/lat
 | :--- | :--- | :--- |
 | **Windows (Installer)** | `ContribTracker-*-win-x64.exe` | Recommended — Start Menu & Desktop shortcut, **auto-update** |
 | **Windows (Portable)** | `ContribTracker-*-win-portable-x64.exe` | No install required, run directly |
-| **Linux (Arch / CachyOS)** | `ContribTracker-*-linux-x64.pacman` | Install with `sudo pacman -U <file>` |
 | **Linux (Ubuntu / Debian)** | `ContribTracker-*-linux-amd64.deb` | Install with `sudo apt install ./<file>` |
 | **Linux (Universal)** | `ContribTracker-*-linux-x86_64.AppImage` | Works on most distros, **auto-update** |
 
