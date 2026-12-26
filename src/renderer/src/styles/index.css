@@ -1,3 +1,4 @@
+@import './design-rules.css';
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -91,7 +92,7 @@
 
 .surface-card {
   background-color: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
+  border: var(--border-w) solid var(--border-subtle);
   box-shadow: var(--shadow-card);
   transition: border-color 180ms ease, box-shadow 220ms ease, transform 220ms ease;
 }
@@ -102,15 +103,15 @@
   background:
     linear-gradient(135deg, var(--accent-soft) 0%, transparent 52%),
     var(--bg-surface);
-  border: 1px solid var(--accent-border);
-  box-shadow: var(--shadow-card), 0 0 0 1px var(--accent-soft);
+  border: var(--border-w) solid var(--accent-border);
+  box-shadow: var(--shadow-card), 0 0 0 var(--border-w) var(--accent-soft);
 }
 
 .kpi-card {
   position: relative;
   overflow: hidden;
   background-color: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
+  border: var(--border-w) solid var(--border-subtle);
   box-shadow: var(--shadow-card);
   transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
     border-color 200ms ease,
@@ -141,7 +142,7 @@
   position: relative;
   overflow: hidden;
   background-color: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
+  border: var(--border-w) solid var(--border-subtle);
   box-shadow: var(--shadow-card);
   transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
     border-color 200ms ease,
@@ -174,7 +175,7 @@
   position: relative;
   background-color: var(--accent-soft);
   color: var(--accent);
-  border: 1px solid var(--accent-border);
+  border: var(--border-w) solid var(--accent-border);
   font-weight: 600;
 }
 
@@ -191,7 +192,7 @@
 
 .elevated-box {
   background-color: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
+  border: var(--border-w) solid var(--border-subtle);
   transition: background-color 150ms ease, border-color 150ms ease, transform 150ms ease;
 }
 
@@ -217,26 +218,37 @@
   color: var(--accent);
 }
 
-/* Keyframe Animations */
+/* Keyframe Animations (GPU-composited: transform & opacity only) */
 @keyframes pageEnter {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translate3d(0, 6px, 0);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes tabEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
   }
 }
 
 @keyframes cardEnter {
   from {
     opacity: 0;
-    transform: translateY(10px) scale(0.985);
+    transform: translate3d(0, 8px, 0) scale(0.99);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
@@ -252,22 +264,44 @@
 @keyframes modalEnter {
   from {
     opacity: 0;
-    transform: translateY(10px) scale(0.96);
+    transform: translate3d(0, 8px, 0) scale(0.97);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes popoverEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -3px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
 @keyframes drawerEnter {
   from {
-    opacity: 0.4;
-    transform: translateX(36px);
+    opacity: 0.6;
+    transform: translate3d(28px, 0, 0);
   }
   to {
     opacity: 1;
-    transform: translateX(0);
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes toastEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
@@ -275,21 +309,23 @@
   0% {
     transform: scale(1);
   }
-  40% {
-    transform: scale(1.16);
+  45% {
+    transform: scale(1.14);
   }
   100% {
     transform: scale(1);
   }
 }
 
-@keyframes pulseSoft {
+@keyframes todayRingPulse {
   0%,
   100% {
-    box-shadow: 0 0 0 1.5px var(--accent), 0 0 0 0 var(--accent-glow);
+    opacity: 0.55;
+    transform: scale(1);
   }
   50% {
-    box-shadow: 0 0 0 1.5px var(--accent), 0 0 0 4px var(--accent-soft);
+    opacity: 0;
+    transform: scale(1.45);
   }
 }
 
@@ -303,32 +339,100 @@
 }
 
 .animate-page-in {
-  animation: pageEnter 260ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation: pageEnter var(--dur-base) var(--ease-smooth) backwards;
+}
+
+.animate-tab-in {
+  animation: tabEnter var(--dur-fast) var(--ease-smooth) backwards;
 }
 
 .animate-card-in {
-  animation: cardEnter 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
-  animation-delay: calc(var(--stagger, 0) * 45ms);
+  animation: cardEnter 240ms var(--ease-smooth) backwards;
+  animation-delay: calc(var(--stagger, 0) * var(--stagger-step));
 }
 
 .animate-modal-backdrop {
-  animation: backdropEnter 180ms ease-out both;
+  animation: backdropEnter var(--dur-fast) ease-out both;
 }
 
 .animate-modal-in {
-  animation: modalEnter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: modalEnter 190ms var(--ease-smooth) both;
+}
+
+.animate-popover-in {
+  animation: popoverEnter 145ms var(--ease-smooth) both;
 }
 
 .animate-drawer-in {
-  animation: drawerEnter 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: drawerEnter var(--dur-base) var(--ease-smooth) both;
+}
+
+.animate-toast-in {
+  animation: toastEnter 190ms var(--ease-smooth) both;
 }
 
 .animate-pop {
-  animation: popBounce 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: popBounce 220ms var(--ease-pop);
 }
 
+/* Tactile button press */
+.ui-press {
+  transition:
+    transform var(--dur-instant) var(--ease-smooth),
+    background-color var(--dur-instant) ease,
+    border-color var(--dur-instant) ease,
+    color var(--dur-instant) ease;
+}
+
+.ui-press:active:not(:disabled) {
+  transform: scale(0.975);
+}
+
+/* GPU-composited today ring (static ring + transform/opacity pseudo pulse) */
 .animate-today-ring {
-  animation: pulseSoft 2.6s ease-in-out infinite;
+  position: relative;
+  box-shadow: 0 0 0 var(--ring-w) var(--accent);
+}
+
+.animate-today-ring::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  border: 1.5px solid var(--accent);
+  pointer-events: none;
+  animation: todayRingPulse 2.4s var(--ease-smooth) infinite;
+}
+
+@keyframes targetColumnFade {
+  0% {
+    opacity: 1;
+    box-shadow: inset 0 0 0 2px var(--accent), 0 0 18px var(--accent-glow);
+    background-color: var(--accent-soft);
+    border: 1.5px dashed transparent;
+  }
+  35% {
+    opacity: 0.95;
+    box-shadow: inset 0 0 0 1.5px var(--accent), 0 0 10px var(--accent-glow);
+    background-color: var(--accent-soft);
+    border: 1.5px dashed var(--accent);
+  }
+  100% {
+    opacity: 0.78;
+    box-shadow: inset 0 0 0 0 transparent, 0 0 0 transparent;
+    background-color: transparent;
+    border: 1.5px dashed var(--accent);
+  }
+}
+
+.animate-target-fade {
+  animation: targetColumnFade 2.2s var(--ease-smooth) forwards;
+}
+
+.target-column-settled {
+  border: 1.5px dashed var(--accent);
+  opacity: 0.78;
+  transition: opacity 250ms ease;
 }
 
 .progress-bar-complete {
@@ -344,14 +448,22 @@
 
 @media (prefers-reduced-motion: reduce) {
   .animate-page-in,
+  .animate-tab-in,
   .animate-card-in,
   .animate-modal-backdrop,
   .animate-modal-in,
+  .animate-popover-in,
   .animate-drawer-in,
+  .animate-toast-in,
   .animate-pop,
   .animate-today-ring,
+  .animate-today-ring::after,
+  .animate-target-fade,
   .progress-bar-complete {
     animation: none !important;
+  }
+  .ui-press:active:not(:disabled) {
+    transform: none !important;
   }
 }
 
@@ -372,4 +484,26 @@
 
 ::-webkit-scrollbar-thumb:hover {
   background: var(--text-muted);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Native app feel: prevent accidental UI text selection & Ctrl+A highlighting */
+html,
+body {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+input,
+textarea,
+[contenteditable='true'] {
+  user-select: text;
+  -webkit-user-select: text;
 }

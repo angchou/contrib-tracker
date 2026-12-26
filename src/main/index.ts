@@ -124,7 +124,15 @@ app.whenReady().then(() => {
     defaultLanguage
   });
 
-  reminder = new ReminderManager(store, () => showMainWindow());
+  reminder = new ReminderManager(
+    store,
+    () => showMainWindow(),
+    (payload) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('app:taskNotification', payload);
+      }
+    }
+  );
   tray = new TrayManager({
     store,
     onShowWindow: () => showMainWindow(),
@@ -141,6 +149,7 @@ app.whenReady().then(() => {
     store,
     tray,
     updater,
+    reminder,
     getWindow: () => mainWindow
   });
 

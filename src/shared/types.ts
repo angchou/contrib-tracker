@@ -121,6 +121,7 @@ export type AiPlannedAction =
       name: string;
       from: string;
       to: string;
+      segments?: BreakSegment[];
       trackerIds: string[] | 'all';
       note?: string;
     }
@@ -132,6 +133,7 @@ export type AiPlannedAction =
         name?: string;
         from?: string;
         to?: string;
+        segments?: BreakSegment[];
         trackerIds?: string[] | 'all';
         addTrackerIds?: string[];
         removeTrackerIds?: string[];
@@ -142,6 +144,18 @@ export type AiPlannedAction =
       type: 'delete_break';
       breakId: string;
       breakName?: string;
+    }
+  | {
+      type: 'create_holiday';
+      name: string;
+      date: string;
+      annual?: boolean;
+      note?: string;
+    }
+  | {
+      type: 'delete_holiday';
+      holidayId: string;
+      holidayName?: string;
     }
   | {
       type: 'log_entry';
@@ -275,6 +289,32 @@ export interface UserProfile {
   accentColor: PaletteId;
 }
 
+export type NotificationSoundMode = 'silent' | 'chime' | 'custom' | 'voice';
+export type BuiltinChimeId = 'bell' | 'chime' | 'marimba' | 'ping';
+
+export interface NotificationSoundSettings {
+  mode: NotificationSoundMode;
+  chimeId: BuiltinChimeId;
+  customFilePath?: string; // Filename inside <dataDir>/sounds/
+  customFileName?: string; // Display name
+  volume: number; // 0..1
+  loop: boolean;
+  voiceChimeBefore: boolean;
+  voiceRate: number; // 0.8..1.3
+}
+
+export interface TaskNotificationPayload {
+  taskId: string;
+  title: string;
+  date: string;
+  startTime: string;
+  endTime?: string;
+  palette: PaletteId;
+  leadMinutes: number;
+  soundMode?: NotificationSoundMode;
+  isSnooze?: boolean;
+}
+
 export interface ReminderSettings {
   enabled: boolean;
   time: string; // 'HH:mm'
@@ -282,6 +322,9 @@ export interface ReminderSettings {
   onlyIfIncomplete: boolean;
   minimizeToTray: boolean;
   lastNotifiedDate?: string;
+  taskNotificationsEnabled?: boolean;
+  defaultTaskLeadMinutes?: number; // 0 | 5 | 10 | 15 | 30
+  sound?: NotificationSoundSettings;
 }
 
 export interface Thresholds {
@@ -297,15 +340,39 @@ export interface DateRange {
   breakId?: string; // Set when synced from an independent BreakPeriod
 }
 
+export interface BreakSegment {
+  from: string; // 'YYYY-MM-DD' inclusive
+  to: string; // 'YYYY-MM-DD' inclusive
+  label?: string;
+  trackerIds?: string[]; // Optional per-range affected trackers (falls back to BreakPeriod.trackerIds)
+}
+
 export interface BreakPeriod {
   id: string;
   name: string;
-  from: string; // 'YYYY-MM-DD' inclusive
-  to: string; // 'YYYY-MM-DD' inclusive
+  from: string; // Derived min(segments.from) for backward compatibility
+  to: string; // Derived max(segments.to) for backward compatibility
+  segments?: BreakSegment[];
   trackerIds: string[]; // Selected trackers affected by this break
   note?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface CustomHoliday {
+  id: string;
+  name: string;
+  date: string; // 'YYYY-MM-DD'
+  annual?: boolean; // Repeats every year on MM-DD
+  note?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TrackerSegment {
+  from: string; // 'YYYY-MM-DD' inclusive
+  to: string | null; // 'YYYY-MM-DD' inclusive, or null = ongoing
+  label?: string;
 }
 
 export interface Tracker {
@@ -314,9 +381,10 @@ export interface Tracker {
   description?: string;
   mode: TrackerMode;
   activeDays: number[]; // 0 (Sun) .. 6 (Sat)
-  startDate: string; // Required local 'YYYY-MM-DD'
-  endDate?: string | null; // Optional local 'YYYY-MM-DD' (null = ongoing)
-  pausedRanges?: DateRange[]; // Gaps created when resuming after an endDate
+  startDate: string; // Required local 'YYYY-MM-DD' (synced min of activeSegments)
+  endDate?: string | null; // Optional local 'YYYY-MM-DD' (null if any segment ongoing)
+  activeSegments?: TrackerSegment[]; // Explicit active rounds (like Break segments)
+  pausedRanges?: DateRange[]; // Break-sourced pauses (plus legacy manual gaps)
   unit?: string;
   palette: PaletteId;
   thresholds: Thresholds;
@@ -345,6 +413,9 @@ export interface DayTask {
   allDay: boolean;
   completed: boolean;
   palette: PaletteId;
+  notifyEnabled?: boolean;
+  notifyLeadMinutes?: number;
+  notifySoundMode?: NotificationSoundMode;
   createdAt: string;
   updatedAt: string;
 }
@@ -354,14 +425,17 @@ export interface AppSettings {
   theme: ThemeMode;
   zoom: ZoomLevel;
   showCalendarDots: boolean;
+  showInternationalHolidays?: boolean;
   weekStart: WeekStart;
   activePage: ActivePage;
   activeTrackerId: string;
   defaultView: ViewMode;
   storageMode: StorageMode;
   onboardingCompleted: boolean;
+  reduceMotion?: boolean;
   reminder: ReminderSettings;
   ai: AiSettings;
+  shortcuts?: Record<string, string>;
 }
 
 export interface AppData {
@@ -372,6 +446,7 @@ export interface AppData {
   entries: Record<string, ContributionEntry>; // `${trackerId}:${date}`
   dayTasks: DayTask[];
   breaks: BreakPeriod[];
+  customHolidays: CustomHoliday[];
 }
 
 export interface AppRuntimeInfo {
@@ -452,6 +527,11 @@ export interface ElectronApi {
   ) => Promise<AppData>;
   updateBreak: (bp: BreakPeriod) => Promise<AppData>;
   deleteBreak: (breakId: string) => Promise<AppData>;
+  createCustomHoliday: (
+    input: Omit<CustomHoliday, 'id' | 'createdAt' | 'updatedAt'>
+  ) => Promise<AppData>;
+  updateCustomHoliday: (holiday: CustomHoliday) => Promise<AppData>;
+  deleteCustomHoliday: (holidayId: string) => Promise<AppData>;
   getAiKeyStatus: () => Promise<{ hasKey: boolean; encrypted: boolean }>;
   setAiApiKey: (apiKey: string) => Promise<ActionResult<{ hasKey: boolean; encrypted: boolean }>>;
   aiTestConnection: () => Promise<ActionResult<string>>;
@@ -467,11 +547,20 @@ export interface ElectronApi {
   exportCsv: (trackerId: string | 'all') => Promise<ActionResult<string>>;
   pickIcsFile: () => Promise<ActionResult<IcsImportPayload>>;
   openDataFolder: () => Promise<ActionResult>;
+  pickCustomSoundFile: () => Promise<
+    ActionResult<{ filePath: string; fileName: string }>
+  >;
+  readCustomSoundFile: (filePath: string) => Promise<ActionResult<string>>;
+  clearCustomSoundFile: (filePath?: string) => Promise<ActionResult>;
+  snoozeTaskNotification: (taskId: string, minutes: number) => Promise<void>;
   getUpdateStatus: () => Promise<UpdateStatus>;
   checkForUpdates: () => Promise<UpdateStatus>;
   installUpdate: () => Promise<void>;
   openReleasesPage: () => Promise<void>;
   onUpdateStatus: (callback: (status: UpdateStatus) => void) => () => void;
+  onTaskNotification: (
+    callback: (payload: TaskNotificationPayload) => void
+  ) => () => void;
   onDataChanged: (callback: (data: AppData) => void) => () => void;
 }
 

@@ -78,6 +78,14 @@
     "kpiActiveDays": "Active Days ({{year}})",
     "kpiBestStreak": "Best Streak",
     "kpiTotal": "Total Logged ({{year}})",
+    "kpiWeekRate": "7-Day Rate",
+    "tab14Days": "14 Days",
+    "tabWeekday": "Weekday",
+    "avgLabel": "Average",
+    "weekdaySub": "30-day completion rate by day of week",
+    "nextUp": "Next up",
+    "expiringSoon": "{{count}} ending soon",
+    "activeBreak": "Break: {{name}}",
     "combinedHeatmap": "Combined Activity Heatmap",
     "combinedHeatmapSub": "Darker cells indicate more trackers completed on the same day",
     "quickCheckin": "Today's Quick Check-in",
@@ -137,6 +145,11 @@
     "activeDaysWeekends": "Weekends",
     "activeDaysHint": "Selected days appear as dots in Overall Calendar and guide streaks",
     "startDate": "Start Date",
+    "activePeriods": "Active Periods",
+    "addPeriod": "Add Period",
+    "managePeriods": "Manage Periods",
+    "endTodayBtn": "End today",
+    "periodLabelPlaceholder": "Period label (optional, e.g. Round 1, Resumed...)",
     "endDate": "Auto-end Date (end of day)",
     "endToday": "End Today",
     "endTracker": "End Tracker",
@@ -229,7 +242,30 @@
     "selectAll": "Select all",
     "clearAll": "Clear all",
     "selectAtLeastOne": "Please select at least one tracker",
-    "pruneWarning": "{{count}} uncompleted Tracker Time block(s) in this period will be removed automatically."
+    "pruneWarning": "{{count}} uncompleted Tracker Time block(s) across these break ranges will be removed automatically.",
+    "segmentsLabel": "Date Ranges",
+    "addSegment": "Add Date Range",
+    "manageSegments": "Manage Ranges",
+    "segmentsModalTitle": "Break Date Ranges",
+    "addYear": "Add Year",
+    "allYears": "All",
+    "changeYearHint": "Switch to another year",
+    "statusOngoing": "Ongoing",
+    "statusUpcoming": "Upcoming",
+    "statusPast": "Past",
+    "rangeTrackers": "Trackers",
+    "noActiveTrackersInRange": "No trackers active during this date range",
+    "segmentLabelPlaceholder": "Range label (optional, e.g. Part 1, Extended...)"
+  },
+  "holidays": {
+    "title": "Holidays (Display Only)",
+    "subtitle": "Shown as calendar badges — never pauses trackers or removes Tracker Time.",
+    "showInternational": "Show built-in international holidays",
+    "customTitle": "Your Custom Holidays",
+    "namePlaceholder": "Holiday or special day name...",
+    "annual": "Repeat yearly",
+    "add": "Add Holiday",
+    "empty": "No custom holidays added yet."
   },
   "ai": {
     "title": "AI Assistant",
@@ -270,6 +306,8 @@
     "actionCreateBreak": "Add Break",
     "actionUpdateBreak": "Update Break",
     "actionDeleteBreak": "Delete Break",
+    "actionCreateHoliday": "Add Holiday",
+    "actionDeleteHoliday": "Delete Holiday",
     "actionLogEntry": "Log Contribution",
     "actionDeleteEntry": "Remove Check-in",
     "actionReorderTrackers": "Reorder Trackers",
@@ -305,6 +343,7 @@
     "title": "Application Settings",
     "tabGeneral": "General",
     "tabReminder": "System Tray & Reminders",
+    "tabShortcuts": "Shortcuts",
     "tabStorage": "Backup & Data",
     "tabEnded": "Ended Trackers",
     "tabBreaks": "Breaks",
@@ -323,6 +362,10 @@
     "zoom": "Display Scale",
     "zoomDesc": "Adjust interface zoom level for comfortable viewing",
     "weekStart": "First Day of Week",
+    "motion": "Animations & Motion",
+    "motionFull": "Full (60fps)",
+    "motionReduced": "Reduced Motion",
+    "motionHint": "Minimize animations for lower-end devices or motion sensitivity",
     "updatesTitle": "App Updates",
     "updateCheck": "Check for Updates",
     "updateChecking": "Checking...",
@@ -373,5 +416,155 @@
     "purple": "Violet",
     "orange": "Sunset Amber",
     "rose": "Coral Rose"
+  },
+  "shortcuts": {
+    "title": "Keyboard Shortcuts",
+    "subtitle": "Click any shortcut to rebind it. Press Esc to cancel.",
+    "searchPlaceholder": "Search shortcuts...",
+    "resetAll": "Reset All",
+    "resetOne": "Reset to default",
+    "clear": "Disable shortcut",
+    "disabled": "Disabled",
+    "clickToEdit": "Click to change shortcut",
+    "pressKeys": "Press keys...",
+    "override": "Override",
+    "conflictWarning": "{{combo}} is already assigned to \"{{other}}\".",
+    "categories": {
+      "navigation": "Navigation",
+      "calendar": "Calendar & Dates",
+      "actions": "Tools & Quick Actions",
+      "appearance": "Appearance"
+    },
+    "items": {
+      "nav.dashboard": {
+        "name": "Open Dashboard",
+        "desc": "Jump to the overview dashboard"
+      },
+      "nav.schedule": {
+        "name": "Open Weekly Schedule",
+        "desc": "Switch to the weekly schedule view"
+      },
+      "nav.calendar": {
+        "name": "Open Overall Calendar",
+        "desc": "Switch to the monthly overall calendar"
+      },
+      "nav.settings": {
+        "name": "Open Settings",
+        "desc": "Go to application settings"
+      },
+      "nav.shortcuts": {
+        "name": "Open Shortcuts",
+        "desc": "Jump straight to the Shortcuts tab in Settings"
+      },
+      "schedule.today": {
+        "name": "Jump to Today",
+        "desc": "Return to today's week or month"
+      },
+      "schedule.prev": {
+        "name": "Previous Week / Month",
+        "desc": "Move back 1 week in Schedule or 1 month in Calendar"
+      },
+      "schedule.next": {
+        "name": "Next Week / Month",
+        "desc": "Move forward 1 week in Schedule or 1 month in Calendar"
+      },
+      "ai.toggle": {
+        "name": "Toggle AI Assistant",
+        "desc": "Open or close the AI assistant drawer"
+      },
+      "action.newTask": {
+        "name": "New Task",
+        "desc": "Open the create task modal"
+      },
+      "action.newTracker": {
+        "name": "New Tracker",
+        "desc": "Open the create tracker modal"
+      },
+      "action.newBreak": {
+        "name": "New Break Period",
+        "desc": "Open the create break modal"
+      },
+      "theme.cycle": {
+        "name": "Cycle Theme",
+        "desc": "Switch between Light, Dark, and System"
+      }
+    },
+    "fixedTitle": "Fixed Interactions (Reference)",
+    "fixed": {
+      "shiftClick": {
+        "name": "Jump to day in Weekly Schedule",
+        "desc": "In Overall Calendar, Shift + Click any date to open and highlight that column"
+      },
+      "ctrlWheel": {
+        "name": "Adjust snap interval",
+        "desc": "In Weekly Schedule, Ctrl + Scroll to cycle 5m–60m snap units"
+      },
+      "escape": {
+        "name": "Close / Cancel",
+        "desc": "Close modals, popovers, or cancel shortcut recording"
+      },
+      "enter": {
+        "name": "Confirm / Submit",
+        "desc": "Advance fields or submit in forms and AI chat"
+      }
+    }
+  },
+  "picker": {
+    "day": "Day",
+    "month": "Month",
+    "year": "Year",
+    "hour": "Hour",
+    "minute": "Min",
+    "today": "Today",
+    "now": "Now",
+    "clear": "Clear",
+    "done": "Done",
+    "dateScrollHint": "Scroll to change day (Shift + scroll for month) or click to pick",
+    "timeScrollHint": "Scroll to change ±5 min (Shift + scroll for hour) or click to pick"
+  },
+  "notifications": {
+    "sectionTitle": "Day Task Notifications & Sound",
+    "sectionDesc": "Get notified on time for scheduled day tasks",
+    "defaultLeadTime": "Default Lead Time",
+    "atTime": "At time",
+    "minutesBefore": "-{{minutes}}m",
+    "useDefault": "Default",
+    "taskNotifyToggle": "Notify when scheduled",
+    "soundMode": "Sound Mode",
+    "modes": {
+      "chime": "Chime",
+      "custom": "Custom Audio",
+      "voice": "Voice (TTS)",
+      "silent": "Silent"
+    },
+    "chimeStyle": "Built-in Chime",
+    "chimes": {
+      "bell": "Soft Bell",
+      "chime": "Crystal",
+      "marimba": "Marimba",
+      "ping": "Quick Ping"
+    },
+    "noAudioFile": "No audio file selected",
+    "chooseFile": "Choose File",
+    "voiceChimeBefore": "Play short chime before speaking",
+    "voiceRate": "Speech rate",
+    "volume": "Volume",
+    "loopSound": "Loop",
+    "testSound": "Preview",
+    "stop": "Stop",
+    "sampleSpeech": "Time to start your scheduled task!",
+    "startingNow": "Starting now",
+    "startingIn": "In {{minutes}} min",
+    "snoozedLabel": "Snoozed",
+    "stopSound": "Stop notification sound",
+    "mute": "Mute"
+  },
+  "schedule": {
+    "markDone": "Mark as done",
+    "markIncomplete": "Mark incomplete",
+    "muteTaskNotify": "Mute notification",
+    "unmuteTaskNotify": "Enable notification",
+    "moveToAllDay": "Move to All Day",
+    "duplicateNextDay": "Duplicate to next day"
   }
 }

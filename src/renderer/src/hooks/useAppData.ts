@@ -7,6 +7,7 @@ import type {
   AppRuntimeInfo,
   AppSettings,
   BreakPeriod,
+  CustomHoliday,
   DayTask,
   Tracker,
   UserProfile
@@ -194,6 +195,27 @@ export function useAppData() {
     return next;
   }, []);
 
+  const createCustomHoliday = useCallback(
+    async (input: Omit<CustomHoliday, 'id' | 'createdAt' | 'updatedAt'>) => {
+      const next = await window.api.createCustomHoliday(input);
+      setData(next);
+      return next;
+    },
+    []
+  );
+
+  const updateCustomHoliday = useCallback(async (hol: CustomHoliday) => {
+    const next = await window.api.updateCustomHoliday(hol);
+    setData(next);
+    return next;
+  }, []);
+
+  const deleteCustomHoliday = useCallback(async (holidayId: string) => {
+    const next = await window.api.deleteCustomHoliday(holidayId);
+    setData(next);
+    return next;
+  }, []);
+
   const applyAiPlan = useCallback(async (actions: AiPlannedAction[]) => {
     const res = await window.api.aiApplyPlan(actions);
     if (res.ok && res.data) {
@@ -239,6 +261,9 @@ export function useAppData() {
     createBreak,
     updateBreak,
     deleteBreak,
+    createCustomHoliday,
+    updateCustomHoliday,
+    deleteCustomHoliday,
     applyAiPlan,
     undoAiPlan,
     reloadData

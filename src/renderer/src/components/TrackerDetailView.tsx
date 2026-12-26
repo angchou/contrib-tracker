@@ -9,6 +9,7 @@ import { useTranslation } from 'react-i18next';
 import {
   calculateTrackerStats,
   getTodayString,
+  getTrackerActiveSegments,
   isTrackerDueOnDate,
   isTrackerEnded
 } from '../../../shared/aggregations';
@@ -88,8 +89,16 @@ export const TrackerDetailView: React.FC<TrackerDetailViewProps> = ({
               {tracker.description}
             </p>
           )}
-          <div className="text-xs tabular-num" style={{ color: 'var(--text-muted)' }}>
-            {tracker.startDate} → {tracker.endDate || t('tracker.ongoing')}
+          <div className="flex flex-wrap items-center gap-1.5 ui-meta tabular-num" style={{ color: 'var(--text-muted)' }}>
+            {getTrackerActiveSegments(tracker).map((seg, idx) => (
+              <span
+                key={idx}
+                className="px-2 py-0.5 rounded-md elevated-box"
+              >
+                {seg.label ? `${seg.label}: ` : ''}
+                {seg.from} → {seg.to || t('tracker.ongoing')}
+              </span>
+            ))}
           </div>
         </div>
 

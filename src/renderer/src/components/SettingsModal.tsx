@@ -2,47 +2,74 @@ import React, { useEffect, useState } from 'react';
 import {
   Archive,
   Bell,
+  CalendarDays,
   CalendarOff,
   CalendarPlus,
   Check,
+  Compass,
   Download,
   ExternalLink,
   Eye,
   FolderOpen,
   HardDrive,
+  Keyboard,
   KeyRound,
   Loader2,
+  MousePointerClick,
+  Palette,
   Pencil,
+  Play,
   Plus,
   RefreshCw,
   RotateCcw,
+  Search,
   Sliders,
   Sparkles,
   Trash2,
   Upload,
-  X
+  Volume2,
+  X,
+  Zap
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { getTodayString, isTrackerEnded } from '../../../shared/aggregations';
 import { PALETTES } from '../../../shared/palettes';
+import {
+  DEFAULT_SHORTCUTS,
+  eventToShortcutCombo,
+  findShortcutConflict,
+  FIXED_INTERACTIONS,
+  formatShortcutLabel,
+  getEffectiveShortcut
+} from '../../../shared/shortcuts';
+import type { ShortcutCategory, ShortcutId } from '../../../shared/shortcuts';
 import type {
   AiProvider,
   AppRuntimeInfo,
   AppSettings,
   BreakPeriod,
+  BuiltinChimeId,
+  CustomHoliday,
   Language,
+  NotificationSoundMode,
+  NotificationSoundSettings,
   ThemeMode,
   Tracker,
   UpdateStatus,
   WeekStart,
   ZoomLevel
 } from '../../../shared/types';
+import { createDefaultSoundSettings } from '../../../shared/validation';
+import { playNotificationSound, stopNotificationSound } from '../utils/notificationSound';
 import { DeleteTrackerConfirmModal } from './DeleteTrackerConfirmModal';
+import { DatePicker } from './ui/DatePicker';
+import { TimePicker } from './ui/TimePicker';
 
 interface SettingsModalProps {
   settings: AppSettings;
   trackers: Tracker[];
   breaks: BreakPeriod[];
+  customHolidays: CustomHoliday[];
   appInfo: AppRuntimeInfo | null;
   initialTab?: SettingsTab;
   onClose: () => void;
@@ -53,16 +80,21 @@ interface SettingsModalProps {
   onAddBreak: () => void;
   onEditBreak: (bp: BreakPeriod) => void;
   onDeleteBreak: (breakId: string) => Promise<void>;
+  onCreateCustomHoliday: (
+    input: Omit<CustomHoliday, 'id' | 'createdAt' | 'updatedAt'>
+  ) => Promise<void>;
+  onDeleteCustomHoliday: (holidayId: string) => Promise<void>;
   onImportIcs: () => Promise<void>;
   onDataImported: () => Promise<void>;
 }
 
-export type SettingsTab = 'general' | 'ai' | 'breaks' | 'ended' | 'reminder' | 'storage';
+export type SettingsTab = 'general' | 'ai' | 'breaks' | 'ended' | 'reminder' | 'storage' | 'shortcuts';
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   settings,
   trackers,
   breaks,
+  customHolidays,
   appInfo,
   initialTab = 'general',
   onClose,
@@ -73,6 +105,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onAddBreak,
   onEditBreak,
   onDeleteBreak,
+  onCreateCustomHoliday,
+  onDeleteCustomHoliday,
   onImportIcs,
   onDataImported
 }) => {
@@ -93,6 +127,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     state: 'idle',
     currentVersion: appInfo?.version ?? '1.0.0'
   });
+  const [holName, setHolName] = useState('');
+  const [holDate, setHolDate] = useState(() => getTodayString());
+  const [holAnnual, setHolAnnual] = useState(true);
+  const [recordingId, setRecordingId] = useState<ShortcutId | null>(null);
+  const [shortcutSearch, setShortcutSearch] = useState('');
+  const [shortcutConflict, setShortcutConflict] = useState<{
+    id: ShortcutId;
+    combo: string;
+    conflictWith: ShortcutId;
+  } | null>(null);
+  const isMac = appInfo?.platform === 'darwin';
+  const customShortcuts = (settings.shortcuts ?? {}) as Partial<
+    Record<ShortcutId, string>
+  >;
   const today = getTodayString();
   const endedTrackers = trackers.filter((tr) => isTrackerEnded(tr, today));
 
@@ -111,6 +159,80 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   useEffect(() => {
     window.api.getAiKeyStatus().then(setAiKeyStatus).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (!recordingId) {
+      delete document.body.dataset.recordingShortcut;
+      return;
+    }
+    document.body.dataset.recordingShortcut = 'true';
+    const onCapture = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        setRecordingId(null);
+        setShortcutConflict(null);
+        return;
+      }
+      const combo = eventToShortcutCombo(e);
+      if (!combo) return;
+
+      const conflict = findShortcutConflict(recordingId, combo, customShortcuts);
+      if (conflict) {
+        setShortcutConflict({ id: recordingId, combo, conflictWith: conflict });
+        setRecordingId(null);
+        return;
+      }
+      const next: Record<string, string> = { ...(settings.shortcuts ?? {}) };
+      const def = DEFAULT_SHORTCUTS.find((s) => s.id === recordingId);
+      if (def && def.defaultCombo === combo) {
+        delete next[recordingId];
+      } else {
+        next[recordingId] = combo;
+      }
+      setShortcutConflict(null);
+      setRecordingId(null);
+      onUpdateSettings({ shortcuts: next });
+    };
+    window.addEventListener('keydown', onCapture, true);
+    return () => {
+      window.removeEventListener('keydown', onCapture, true);
+      delete document.body.dataset.recordingShortcut;
+    };
+  }, [recordingId, customShortcuts, settings.shortcuts, onUpdateSettings]);
+
+  const handleApplyConflictOverride = () => {
+    if (!shortcutConflict) return;
+    const next: Record<string, string> = { ...(settings.shortcuts ?? {}) };
+    next[shortcutConflict.conflictWith] = '';
+    const def = DEFAULT_SHORTCUTS.find((s) => s.id === shortcutConflict.id);
+    if (def && def.defaultCombo === shortcutConflict.combo) {
+      delete next[shortcutConflict.id];
+    } else {
+      next[shortcutConflict.id] = shortcutConflict.combo;
+    }
+    setShortcutConflict(null);
+    onUpdateSettings({ shortcuts: next });
+  };
+
+  const handleDisableShortcut = (id: ShortcutId) => {
+    setShortcutConflict(null);
+    const next: Record<string, string> = { ...(settings.shortcuts ?? {}), [id]: '' };
+    onUpdateSettings({ shortcuts: next });
+  };
+
+  const handleResetShortcut = (id: ShortcutId) => {
+    setShortcutConflict(null);
+    const next: Record<string, string> = { ...(settings.shortcuts ?? {}) };
+    delete next[id];
+    onUpdateSettings({ shortcuts: next });
+  };
+
+  const handleResetAllShortcuts = () => {
+    setShortcutConflict(null);
+    setRecordingId(null);
+    onUpdateSettings({ shortcuts: {} });
+  };
 
   const handleSwitchAiProvider = (provider: AiProvider) => {
     setAiTestMsg(null);
@@ -213,9 +335,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       {/* Page Header */}
       <div className="flex items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-2.5">
-          <h1 className="font-display font-bold text-2xl">{t('settings.title')}</h1>
+          <h1 className="font-display font-bold ui-page-title">{t('settings.title')}</h1>
           <span
-            className="text-[11px] font-semibold px-2 py-0.5 rounded-full elevated-box tabular-num"
+            className="ui-meta font-semibold px-2 py-0.5 rounded-full elevated-box tabular-num"
             style={{ color: 'var(--text-muted)' }}
           >
             v{updateStatus.currentVersion || appInfo?.version || '1.0.0'}
@@ -253,6 +375,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               icon: Archive
             },
             { id: 'reminder' as const, label: t('settings.tabReminder'), icon: Bell },
+            { id: 'shortcuts' as const, label: t('settings.tabShortcuts'), icon: Keyboard },
             { id: 'storage' as const, label: t('settings.tabStorage'), icon: HardDrive }
           ].map((item) => {
             const Icon = item.icon;
@@ -262,7 +385,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-left transition-all ${
+                className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl ui-body font-semibold text-left transition-all ${
                   active
                     ? 'accent-soft-badge border border-[var(--accent-border)]'
                     : 'border border-transparent hover:bg-[var(--bg-hover)]'
@@ -277,17 +400,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </aside>
 
         {/* Right Content Panel */}
-        <div className="flex-1 min-w-0 overflow-y-auto p-6 space-y-5">
+        <div className="flex-1 min-w-0 overflow-y-auto p-6">
+          <div key={tab} className="space-y-5 animate-tab-in">
           {tab === 'general' && (
             <>
-              <div className="p-4 rounded-2xl elevated-box space-y-2.5">
+              <div className="ui-subcard elevated-box space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <div>
-                    <div className="text-sm font-semibold">
+                    <div className="ui-card-title font-semibold">
                       {t('settings.updatesTitle')}
                     </div>
                     <div
-                      className="text-[11px] tabular-num"
+                      className="ui-meta tabular-num"
                       style={{ color: 'var(--text-muted)' }}
                     >
                       v{updateStatus.currentVersion || appInfo?.version || '1.0.0'}
@@ -302,7 +426,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <button
                         type="button"
                         onClick={() => window.api.installUpdate?.()}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold accent-btn"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg ui-label font-semibold accent-btn"
                       >
                         <Download className="w-3.5 h-3.5" />
                         {t('settings.updateInstall')}
@@ -315,7 +439,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           updateStatus.state === 'downloading'
                         }
                         onClick={() => window.api.checkForUpdates?.()}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold surface-card hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg ui-label font-semibold surface-card hover:bg-[var(--bg-hover)] disabled:opacity-50"
                       >
                         <RefreshCw
                           className={`w-3.5 h-3.5 ${
@@ -338,31 +462,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
                 {updateStatus.state === 'up-to-date' && (
-                  <div className="text-[11px] text-emerald-500">
+                  <div className="ui-meta text-emerald-500">
                     {updateStatus.message || t('settings.updateUpToDate')}
                   </div>
                 )}
                 {updateStatus.state === 'downloading' && (
-                  <div className="text-[11px]" style={{ color: 'var(--accent)' }}>
+                  <div className="ui-meta" style={{ color: 'var(--accent)' }}>
                     {t('settings.updateDownloading', {
                       percent: updateStatus.progress ?? 0
                     })}
                   </div>
                 )}
                 {updateStatus.state === 'downloaded' && (
-                  <div className="text-[11px] text-emerald-500">
+                  <div className="ui-meta text-emerald-500">
                     {t('settings.updateReady')}
                   </div>
                 )}
                 {updateStatus.state === 'error' && updateStatus.message && (
-                  <div className="text-[11px] text-rose-500 break-words">
+                  <div className="ui-meta text-rose-500 break-words">
                     {updateStatus.message}
                   </div>
                 )}
               </div>
 
               <div className="space-y-2">
-                <label className="text-xs font-semibold block" style={{ color: 'var(--text-secondary)' }}>
+                <label className="ui-card-title font-semibold block">
                   {t('settings.language')}
                 </label>
                 <div className="grid grid-cols-2 gap-2.5">
@@ -373,7 +497,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <button
                       key={lang.id}
                       onClick={() => onUpdateSettings({ language: lang.id })}
-                      className={`py-2.5 rounded-xl text-sm font-semibold border transition-colors ${
+                      className={`py-2 rounded-xl ui-label font-semibold border transition-colors ${
                         settings.language === lang.id
                           ? 'accent-soft-badge border-[var(--accent)]'
                           : 'elevated-box hover:bg-[var(--bg-hover)]'
@@ -386,7 +510,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               <div className="space-y-2">
-                <label className="text-xs font-semibold block" style={{ color: 'var(--text-secondary)' }}>
+                <label className="ui-card-title font-semibold block">
                   {t('settings.theme')}
                 </label>
                 <div className="grid grid-cols-3 gap-2.5">
@@ -398,7 +522,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <button
                       key={th.id}
                       onClick={() => onUpdateSettings({ theme: th.id })}
-                      className={`py-2.5 rounded-xl text-sm font-semibold border transition-colors ${
+                      className={`py-2 rounded-xl ui-label font-semibold border transition-colors ${
                         settings.theme === th.id
                           ? 'accent-soft-badge border-[var(--accent)]'
                           : 'elevated-box hover:bg-[var(--bg-hover)]'
@@ -407,11 +531,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       {th.label}
                     </button>
                   ))}
-                </div>sudo pacman -R contrib-tracker
+                </div>
               </div>
 
               <div className="space-y-2">
-                <label className="text-xs font-semibold block" style={{ color: 'var(--text-secondary)' }}>
+                <label className="ui-card-title font-semibold block">
                   {t('settings.zoom')}
                 </label>
                 <div className="grid grid-cols-3 gap-2.5">
@@ -419,7 +543,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <button
                       key={z}
                       onClick={() => onUpdateSettings({ zoom: z })}
-                      className={`py-2.5 rounded-xl text-sm tabular-num font-semibold border transition-all ${
+                      className={`py-2 rounded-xl ui-label tabular-num font-semibold border transition-all ${
                         (settings.zoom ?? 100) === z
                           ? 'accent-soft-badge border-[var(--accent)]'
                           : 'elevated-box hover:bg-[var(--bg-hover)]'
@@ -429,13 +553,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </button>
                   ))}
                 </div>
-                <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                <p className="ui-meta" style={{ color: 'var(--text-muted)' }}>
                   {t('settings.zoomDesc')}
                 </p>
               </div>
 
               <div className="space-y-2">
-                <label className="text-xs font-semibold block" style={{ color: 'var(--text-secondary)' }}>
+                <label className="ui-card-title font-semibold block">
                   {t('settings.weekStart')}
                 </label>
                 <div className="grid grid-cols-2 gap-2.5">
@@ -446,7 +570,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <button
                       key={ws.id}
                       onClick={() => onUpdateSettings({ weekStart: ws.id })}
-                      className={`py-2.5 rounded-xl text-sm font-semibold border transition-colors ${
+                      className={`py-2 rounded-xl ui-label font-semibold border transition-colors ${
                         settings.weekStart === ws.id
                           ? 'accent-soft-badge border-[var(--accent)]'
                           : 'elevated-box hover:bg-[var(--bg-hover)]'
@@ -457,16 +581,41 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   ))}
                 </div>
               </div>
+
+              <div className="space-y-2">
+                <label className="ui-card-title font-semibold block">
+                  {t('settings.motion')}
+                </label>
+                <div className="grid grid-cols-2 gap-2.5">
+                  {([
+                    { value: false, label: t('settings.motionFull') },
+                    { value: true, label: t('settings.motionReduced') }
+                  ] as const).map((opt) => (
+                    <button
+                      key={String(opt.value)}
+                      type="button"
+                      onClick={() => onUpdateSettings({ reduceMotion: opt.value })}
+                      className={`ui-press py-2 px-3 rounded-xl ui-label font-semibold border transition-colors ${
+                        Boolean(settings.reduceMotion) === opt.value
+                          ? 'accent-soft-badge border-[var(--accent)]'
+                          : 'elevated-box hover:bg-[var(--bg-hover)]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="ui-meta" style={{ color: 'var(--text-muted)' }}>
+                  {t('settings.motionHint')}
+                </p>
+              </div>
             </>
           )}
 
           {tab === 'ai' && (
             <div className="space-y-4">
               <div className="space-y-2">
-                <label
-                  className="text-xs font-semibold block"
-                  style={{ color: 'var(--text-secondary)' }}
-                >
+                <label className="ui-card-title font-semibold block">
                   {t('ai.provider')}
                 </label>
                 <div className="grid grid-cols-2 gap-2.5">
@@ -481,7 +630,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       key={p.id}
                       type="button"
                       onClick={() => handleSwitchAiProvider(p.id)}
-                      className={`py-2.5 px-3 rounded-xl text-xs font-semibold border transition-colors ${
+                      className={`py-2 px-3 rounded-xl ui-label font-semibold border transition-colors ${
                         (settings.ai?.provider ?? 'gemini') === p.id
                           ? 'accent-soft-badge border-[var(--accent)]'
                           : 'elevated-box hover:bg-[var(--bg-hover)]'
@@ -495,22 +644,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <label
-                    className="text-xs font-semibold flex items-center gap-1.5"
-                    style={{ color: 'var(--text-secondary)' }}
-                  >
+                  <label className="ui-card-title font-semibold flex items-center gap-1.5">
                     <KeyRound className="w-3.5 h-3.5" />
                     {t('ai.apiKey')}
                   </label>
                   {aiKeyStatus.hasKey ? (
-                    <span className="text-[11px] font-semibold inline-flex items-center gap-1 text-emerald-500">
+                    <span className="ui-meta font-semibold inline-flex items-center gap-1 text-emerald-500">
                       <Check className="w-3 h-3" />
                       {t('ai.apiKeySaved')}
                     </span>
                   ) : (
                     (settings.ai?.provider ?? 'gemini') === 'openai-compatible' && (
                       <span
-                        className="text-[11px]"
+                        className="ui-meta"
                         style={{ color: 'var(--text-muted)' }}
                       >
                         {t('ai.apiKeyOptional')}
@@ -526,13 +672,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     placeholder={
                       aiKeyStatus.hasKey ? '••••••••••••••••' : t('ai.apiKeyPlaceholder')
                     }
-                    className="flex-1 px-3 py-2 rounded-xl text-sm elevated-box focus:outline-none"
+                    className="flex-1 px-3 py-2 rounded-xl ui-label elevated-box focus:outline-none"
                   />
                   <button
                     type="button"
                     disabled={!apiKeyInput.trim()}
                     onClick={handleSaveApiKey}
-                    className="px-3.5 py-2 rounded-xl text-xs font-semibold accent-btn disabled:opacity-45"
+                    className="px-3.5 py-2 rounded-xl ui-label font-semibold accent-btn disabled:opacity-45"
                   >
                     {t('ai.saveKey')}
                   </button>
@@ -540,7 +686,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <button
                       type="button"
                       onClick={handleClearApiKey}
-                      className="px-3 py-2 rounded-xl text-xs font-semibold text-rose-500 hover:bg-rose-500/10"
+                      className="px-3 py-2 rounded-xl ui-label font-semibold text-rose-500 hover:bg-rose-500/10"
                     >
                       {t('ai.clearKey')}
                     </button>
@@ -550,10 +696,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1.5">
-                  <label
-                    className="text-xs font-semibold block"
-                    style={{ color: 'var(--text-secondary)' }}
-                  >
+                  <label className="ui-card-title font-semibold block">
                     {t('ai.model')}
                   </label>
                   <input
@@ -564,15 +707,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       })
                     }
                     placeholder="gemini-3.5-flash-lite"
-                    className="w-full px-3 py-2 rounded-xl text-sm elevated-box focus:outline-none"
+                    className="w-full px-3 py-2 rounded-xl ui-label elevated-box focus:outline-none"
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <label
-                    className="text-xs font-semibold block"
-                    style={{ color: 'var(--text-secondary)' }}
-                  >
+                  <label className="ui-card-title font-semibold block">
                     {t('ai.baseUrl')}
                   </label>
                   <input
@@ -583,7 +723,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       })
                     }
                     placeholder="https://generativelanguage.googleapis.com/v1beta"
-                    className="w-full px-3 py-2 rounded-xl text-sm elevated-box focus:outline-none"
+                    className="w-full px-3 py-2 rounded-xl ui-label elevated-box focus:outline-none"
                   />
                 </div>
               </div>
@@ -593,7 +733,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   type="button"
                   disabled={aiTesting}
                   onClick={handleTestAiConnection}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold elevated-box hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl ui-label font-semibold elevated-box hover:bg-[var(--bg-hover)] disabled:opacity-50"
                 >
                   {aiTesting ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -619,13 +759,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {tab === 'breaks' && (
             <div className="space-y-3">
               <div className="flex items-start justify-between gap-3">
-                <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                <p className="ui-label" style={{ color: 'var(--text-secondary)' }}>
                   {t('breaks.desc')}
                 </p>
                 <button
                   type="button"
                   onClick={onAddBreak}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold accent-btn shrink-0"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl ui-label font-semibold accent-btn shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   {t('breaks.addBreak')}
@@ -634,7 +774,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               {breaks.length === 0 ? (
                 <div
-                  className="p-8 rounded-2xl elevated-box text-center text-xs"
+                  className="p-8 rounded-2xl elevated-box text-center ui-label"
                   style={{ color: 'var(--text-muted)' }}
                 >
                   {t('breaks.empty')}
@@ -650,20 +790,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       return (
                         <div
                           key={bp.id}
-                          className="p-3.5 rounded-2xl elevated-box flex items-start justify-between gap-3"
+                          className="ui-subcard elevated-box flex items-center justify-between gap-3"
                         >
                           <div className="min-w-0 space-y-1.5">
                             <div className="flex items-center gap-2 flex-wrap">
-                              <span className="text-sm font-semibold truncate">
+                              <span className="ui-card-title font-semibold truncate">
                                 {bp.name}
-                              </span>
-                              <span
-                                className="text-[11px] tabular-num px-2 py-0.5 rounded-md surface-card"
-                                style={{ color: 'var(--text-secondary)' }}
-                              >
-                                {bp.from === bp.to
-                                  ? bp.from
-                                  : `${bp.from} → ${bp.to}`}
                               </span>
                             </div>
 
@@ -676,7 +808,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   return (
                                     <span
                                       key={tr.id}
-                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] surface-card"
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md ui-meta surface-card"
                                     >
                                       <span
                                         className="w-2 h-2 rounded-full shrink-0"
@@ -693,7 +825,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                             {bp.note && (
                               <p
-                                className="text-[11px]"
+                                className="ui-meta"
                                 style={{ color: 'var(--text-muted)' }}
                               >
                                 {bp.note}
@@ -724,18 +856,140 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     })}
                 </div>
               )}
+
+              {/* Display-Only Holidays (International + Custom — NOT BreakPeriods) */}
+              <div
+                className="pt-4 mt-4 border-t space-y-3"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
+                <div>
+                  <div className="ui-card-title font-semibold flex items-center gap-1.5">
+                    <Sparkles className="w-4 h-4 text-purple-400" />
+                    {t('holidays.title')}
+                  </div>
+                  <p className="ui-meta mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                    {t('holidays.subtitle')}
+                  </p>
+                </div>
+
+                <label className="flex items-center justify-between gap-3 ui-subcard elevated-box cursor-pointer">
+                  <span className="ui-label font-medium">
+                    {t('holidays.showInternational')}
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={settings.showInternationalHolidays ?? true}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        showInternationalHolidays: e.target.checked
+                      })
+                    }
+                    className="w-4 h-4 accent-[var(--accent)]"
+                  />
+                </label>
+
+                <div className="ui-subcard elevated-box space-y-2.5">
+                  <div className="ui-label font-semibold">
+                    {t('holidays.customTitle')}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      value={holName}
+                      onChange={(e) => setHolName(e.target.value)}
+                      placeholder={t('holidays.namePlaceholder')}
+                      className="flex-1 min-w-[160px] px-3 py-2 rounded-xl ui-label surface-card focus:outline-none"
+                    />
+                    <DatePicker
+                      variant="surface"
+                      value={holDate}
+                      onChange={(val) => {
+                        if (val) setHolDate(val);
+                      }}
+                    />
+                    <label className="inline-flex items-center gap-1.5 ui-meta cursor-pointer px-2">
+                      <input
+                        type="checkbox"
+                        checked={holAnnual}
+                        onChange={(e) => setHolAnnual(e.target.checked)}
+                        className="w-3.5 h-3.5 accent-[var(--accent)]"
+                      />
+                      {t('holidays.annual')}
+                    </label>
+                    <button
+                      type="button"
+                      disabled={!holName.trim() || !holDate}
+                      onClick={async () => {
+                        if (!holName.trim() || !holDate) return;
+                        await onCreateCustomHoliday({
+                          name: holName.trim(),
+                          date: holDate,
+                          annual: holAnnual
+                        });
+                        setHolName('');
+                      }}
+                      className="inline-flex items-center gap-1 px-3 py-2 rounded-xl ui-label font-semibold accent-btn disabled:opacity-45"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      {t('holidays.add')}
+                    </button>
+                  </div>
+
+                  {customHolidays.length === 0 ? (
+                    <div
+                      className="ui-meta py-2 text-center"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      {t('holidays.empty')}
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5 pt-1">
+                      {[...customHolidays]
+                        .sort((a, b) => a.date.localeCompare(b.date))
+                        .map((hol) => (
+                          <div
+                            key={hol.id}
+                            className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl surface-card"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <Sparkles className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+                              <span className="ui-label font-semibold truncate">
+                                {hol.name}
+                              </span>
+                              <span
+                                className="ui-meta tabular-num"
+                                style={{ color: 'var(--text-muted)' }}
+                              >
+                                {hol.annual ? hol.date.slice(5) : hol.date}
+                                {hol.annual ? ` (${t('holidays.annual')})` : ''}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteCustomHoliday(hol.id)}
+                              className="p-1 rounded-lg text-rose-500 hover:bg-rose-500/10 shrink-0"
+                              title={t('common.delete')}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
           )}
 
           {tab === 'ended' && (
             <div className="space-y-3">
-              <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+              <p className="ui-label" style={{ color: 'var(--text-secondary)' }}>
                 {t('settings.endedDesc')}
               </p>
 
               {endedTrackers.length === 0 ? (
                 <div
-                  className="p-8 rounded-2xl elevated-box text-center text-xs"
+                  className="p-8 rounded-2xl elevated-box text-center ui-label"
                   style={{ color: 'var(--text-muted)' }}
                 >
                   {t('settings.endedEmpty')}
@@ -748,7 +1002,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     return (
                       <div
                         key={tr.id}
-                        className="p-3.5 rounded-2xl elevated-box flex items-center justify-between gap-3"
+                        className="ui-subcard elevated-box flex items-center justify-between gap-3"
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
                           <span
@@ -756,11 +1010,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             style={{ backgroundColor: swatch }}
                           />
                           <div className="min-w-0">
-                            <div className="text-sm font-semibold truncate">
+                            <div className="ui-card-title font-semibold truncate">
                               {tr.name}
                             </div>
                             <div
-                              className="text-[11px] tabular-num"
+                              className="ui-meta tabular-num"
                               style={{ color: 'var(--text-muted)' }}
                             >
                               {tr.startDate} → {tr.endDate}
@@ -775,7 +1029,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               onViewTracker(tr.id);
                               onClose();
                             }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold surface-card hover:bg-[var(--bg-hover)]"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg ui-label font-semibold surface-card hover:bg-[var(--bg-hover)]"
                           >
                             <Eye className="w-3.5 h-3.5" />
                             {t('settings.viewTracker')}
@@ -783,7 +1037,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <button
                             type="button"
                             onClick={() => onResumeTracker(tr)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold accent-soft-badge hover:brightness-105"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg ui-label font-semibold accent-soft-badge hover:brightness-105"
                           >
                             <RotateCcw className="w-3.5 h-3.5" />
                             {t('settings.resumeTracker')}
@@ -817,10 +1071,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <>
               <label className="flex items-start justify-between gap-4 p-4 rounded-2xl elevated-box cursor-pointer">
                 <div>
-                  <div className="text-sm font-semibold">
+                  <div className="ui-card-title font-semibold">
                     {t('settings.minimizeToTray')}
                   </div>
-                  <div className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                  <div className="ui-label mt-0.5" style={{ color: 'var(--text-secondary)' }}>
                     {t('settings.minimizeToTrayDesc')}
                   </div>
                 </div>
@@ -840,7 +1094,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </label>
 
               <label className="flex items-center justify-between gap-4 p-4 rounded-2xl elevated-box cursor-pointer">
-                <div className="text-sm font-semibold">
+                <div className="ui-card-title font-semibold">
                   {t('settings.reminderEnabled')}
                 </div>
                 <input
@@ -860,27 +1114,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <label className="text-xs font-semibold block" style={{ color: 'var(--text-secondary)' }}>
+                  <label className="ui-card-title font-semibold block">
                     {t('settings.reminderTime')}
                   </label>
-                  <input
-                    type="time"
+                  <TimePicker
                     value={settings.reminder.time}
-                    onChange={(e) =>
+                    onChange={(time) =>
                       onUpdateSettings({
                         reminder: {
                           ...settings.reminder,
-                          time: e.target.value,
+                          time,
                           lastNotifiedDate: undefined
                         }
                       })
                     }
-                    className="w-full px-3.5 py-2 rounded-xl text-sm tabular-num font-bold elevated-box focus:outline-none"
+                    className="w-full"
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-semibold block" style={{ color: 'var(--text-secondary)' }}>
+                  <label className="ui-card-title font-semibold block">
                     {t('settings.reminderDays')}
                   </label>
                   <div className="flex gap-1">
@@ -891,7 +1144,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           key={idx}
                           type="button"
                           onClick={() => toggleReminderDay(idx)}
-                          className={`flex-1 py-2 rounded-lg text-xs font-semibold border ${
+                          className={`flex-1 py-2 rounded-lg ui-label font-semibold border ${
                             active
                               ? 'accent-btn border-transparent'
                               : 'elevated-box'
@@ -906,7 +1159,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               <label className="flex items-center justify-between gap-4 p-3.5 rounded-xl elevated-box cursor-pointer">
-                <span className="text-xs font-medium">
+                <span className="ui-label font-medium">
                   {t('settings.onlyIfIncomplete')}
                 </span>
                 <input
@@ -923,35 +1176,325 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   className="w-4 h-4 accent-[var(--accent)]"
                 />
               </label>
+
+              {/* Day Task Notifications & Custom Sound */}
+              {(() => {
+                const sound: NotificationSoundSettings = {
+                  ...createDefaultSoundSettings(),
+                  ...(settings.reminder.sound ?? {})
+                };
+                const updateSound = (partial: Partial<NotificationSoundSettings>) =>
+                  onUpdateSettings({
+                    reminder: {
+                      ...settings.reminder,
+                      sound: { ...sound, ...partial }
+                    }
+                  });
+                const handlePickAudio = async () => {
+                  const res = await window.api.pickCustomSoundFile();
+                  if (res.canceled) return;
+                  if (res.ok && res.data) {
+                    if (sound.customFilePath && sound.customFilePath !== res.data.filePath) {
+                      window.api.clearCustomSoundFile(sound.customFilePath).catch(() => {});
+                    }
+                    updateSound({
+                      mode: 'custom',
+                      customFilePath: res.data.filePath,
+                      customFileName: res.data.fileName
+                    });
+                  } else if (res.error) {
+                    setStatusMsg(res.error);
+                  }
+                };
+                const handleClearAudio = async () => {
+                  if (sound.customFilePath) {
+                    await window.api.clearCustomSoundFile(sound.customFilePath);
+                  }
+                  updateSound({
+                    customFilePath: undefined,
+                    customFileName: undefined,
+                    mode: sound.mode === 'custom' ? 'chime' : sound.mode
+                  });
+                };
+
+                return (
+                  <div className="rounded-2xl p-4 elevated-box space-y-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2">
+                        <Volume2 className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+                        <div>
+                          <div className="ui-card-title font-bold">
+                            {t('notifications.sectionTitle')}
+                          </div>
+                          <div className="ui-meta" style={{ color: 'var(--text-muted)' }}>
+                            {t('notifications.sectionDesc')}
+                          </div>
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={settings.reminder.taskNotificationsEnabled !== false}
+                        onChange={(e) =>
+                          onUpdateSettings({
+                            reminder: {
+                              ...settings.reminder,
+                              taskNotificationsEnabled: e.target.checked
+                            }
+                          })
+                        }
+                        className="w-4 h-4 accent-[var(--accent)] cursor-pointer"
+                      />
+                    </div>
+
+                    {/* Default lead time */}
+                    <div className="space-y-1.5">
+                      <label className="ui-label font-semibold block">
+                        {t('notifications.defaultLeadTime')}
+                      </label>
+                      <div className="grid grid-cols-5 gap-1.5">
+                        {[0, 5, 10, 15, 30].map((min) => {
+                          const active = (settings.reminder.defaultTaskLeadMinutes ?? 0) === min;
+                          return (
+                            <button
+                              key={min}
+                              type="button"
+                              onClick={() =>
+                                onUpdateSettings({
+                                  reminder: {
+                                    ...settings.reminder,
+                                    defaultTaskLeadMinutes: min
+                                  }
+                                })
+                              }
+                              className={`ui-press py-1.5 px-2 rounded-xl ui-meta font-semibold border tabular-num ${
+                                active
+                                  ? 'accent-soft-badge border-[var(--accent)]'
+                                  : 'surface-card hover:bg-[var(--bg-hover)]'
+                              }`}
+                            >
+                              {min === 0
+                                ? t('notifications.atTime')
+                                : t('notifications.minutesBefore', { minutes: min })}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Sound Mode */}
+                    <div className="space-y-1.5">
+                      <label className="ui-label font-semibold block">
+                        {t('notifications.soundMode')}
+                      </label>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                        {(['chime', 'custom', 'voice', 'silent'] as NotificationSoundMode[]).map(
+                          (m) => (
+                            <button
+                              key={m}
+                              type="button"
+                              onClick={() => updateSound({ mode: m })}
+                              className={`ui-press py-2 px-2.5 rounded-xl ui-label font-semibold border ${
+                                sound.mode === m
+                                  ? 'accent-soft-badge border-[var(--accent)]'
+                                  : 'surface-card hover:bg-[var(--bg-hover)]'
+                              }`}
+                            >
+                              {t(`notifications.modes.${m}`)}
+                            </button>
+                          )
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Mode-specific controls */}
+                    {sound.mode === 'chime' && (
+                      <div className="space-y-1.5">
+                        <label className="ui-label font-semibold block">
+                          {t('notifications.chimeStyle')}
+                        </label>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                          {(['bell', 'chime', 'marimba', 'ping'] as BuiltinChimeId[]).map(
+                            (cid) => (
+                              <button
+                                key={cid}
+                                type="button"
+                                onClick={() => {
+                                  updateSound({ chimeId: cid });
+                                  playNotificationSound({
+                                    sound: { ...sound, mode: 'chime', chimeId: cid },
+                                    speechText: '',
+                                    lang: settings.language,
+                                    isPreview: true
+                                  });
+                                }}
+                                className={`ui-press py-1.5 px-2.5 rounded-xl ui-meta font-semibold border ${
+                                  sound.chimeId === cid
+                                    ? 'accent-soft-badge border-[var(--accent)]'
+                                    : 'surface-card hover:bg-[var(--bg-hover)]'
+                                }`}
+                              >
+                                {t(`notifications.chimes.${cid}`)}
+                              </button>
+                            )
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {sound.mode === 'custom' && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl surface-card">
+                        <div className="min-w-0">
+                          <div className="ui-label font-semibold truncate">
+                            {sound.customFileName || t('notifications.noAudioFile')}
+                          </div>
+                          <div className="ui-meta" style={{ color: 'var(--text-muted)' }}>
+                            MP3, WAV, OGG, M4A (≤ 15MB)
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={handlePickAudio}
+                            className="ui-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl ui-meta font-semibold accent-btn"
+                          >
+                            <Upload className="w-3.5 h-3.5" />
+                            {t('notifications.chooseFile')}
+                          </button>
+                          {sound.customFilePath && (
+                            <button
+                              type="button"
+                              onClick={handleClearAudio}
+                              className="p-1.5 rounded-xl hover:bg-rose-500/10 text-rose-500"
+                              title={t('common.delete')}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {sound.mode === 'voice' && (
+                      <div className="space-y-2.5 p-3 rounded-xl surface-card">
+                        <label className="flex items-center justify-between gap-3 cursor-pointer">
+                          <span className="ui-label font-medium">
+                            {t('notifications.voiceChimeBefore')}
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={sound.voiceChimeBefore}
+                            onChange={(e) =>
+                              updateSound({ voiceChimeBefore: e.target.checked })
+                            }
+                            className="w-4 h-4 accent-[var(--accent)]"
+                          />
+                        </label>
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="ui-meta font-semibold" style={{ color: 'var(--text-muted)' }}>
+                            {t('notifications.voiceRate')} ({sound.voiceRate.toFixed(1)}x)
+                          </span>
+                          <input
+                            type="range"
+                            min={0.8}
+                            max={1.3}
+                            step={0.1}
+                            value={sound.voiceRate}
+                            onChange={(e) =>
+                              updateSound({ voiceRate: Number(e.target.value) })
+                            }
+                            className="w-36 accent-[var(--accent)]"
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {sound.mode !== 'silent' && (
+                      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                        <div className="flex items-center gap-2.5">
+                          <span className="ui-meta font-semibold" style={{ color: 'var(--text-muted)' }}>
+                            {t('notifications.volume')} ({Math.round(sound.volume * 100)}%)
+                          </span>
+                          <input
+                            type="range"
+                            min={0}
+                            max={1}
+                            step={0.05}
+                            value={sound.volume}
+                            onChange={(e) =>
+                              updateSound({ volume: Number(e.target.value) })
+                            }
+                            className="w-28 accent-[var(--accent)]"
+                          />
+                        </div>
+
+                        <div className="flex items-center gap-2.5">
+                          <label className="inline-flex items-center gap-1.5 ui-meta font-medium cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={sound.loop}
+                              onChange={(e) => updateSound({ loop: e.target.checked })}
+                              className="w-3.5 h-3.5 accent-[var(--accent)]"
+                            />
+                            {t('notifications.loopSound')}
+                          </label>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              playNotificationSound({
+                                sound,
+                                speechText: t('notifications.sampleSpeech'),
+                                lang: settings.language,
+                                isPreview: true
+                              })
+                            }
+                            className="ui-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl ui-meta font-semibold accent-soft-badge border border-[var(--accent-border)]"
+                          >
+                            <Play className="w-3 h-3" />
+                            {t('notifications.testSound')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={stopNotificationSound}
+                            className="ui-press px-2.5 py-1.5 rounded-xl ui-meta font-semibold surface-card hover:bg-[var(--bg-hover)]"
+                          >
+                            {t('notifications.stop')}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </>
           )}
 
           {tab === 'storage' && (
             <>
               {appInfo && (
-                <div className="p-4 rounded-2xl elevated-box space-y-2.5">
+                <div className="ui-subcard elevated-box space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="text-sm font-semibold">
+                    <div className="ui-card-title font-semibold">
                       {t('settings.yourDataTitle')}
                     </div>
                     {appInfo.isPortableDetected && (
-                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full accent-soft-badge">
+                      <span className="ui-meta font-semibold px-2 py-0.5 rounded-full accent-soft-badge">
                         {t('settings.portableBadge')}
                       </span>
                     )}
                   </div>
-                  <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                  <p className="ui-label leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
                     {t('settings.yourDataDesc')}
                   </p>
                   <div
-                    className="text-[11px] break-all select-all"
+                    className="ui-meta break-all select-all"
                     style={{ color: 'var(--text-muted)' }}
                   >
                     {appInfo.dataFilePath}
                   </div>
                   <button
                     onClick={() => window.api.openDataFolder()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold surface-card hover:bg-[var(--bg-hover)]"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg ui-label font-semibold surface-card hover:bg-[var(--bg-hover)]"
                   >
                     <FolderOpen className="w-3.5 h-3.5" />
                     {t('settings.openFolder')}
@@ -960,34 +1503,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               )}
 
               <div className="space-y-2.5">
-                <div className="text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                <div className="ui-card-title font-semibold">
                   {t('settings.backupTitle')}
                 </div>
                 <div className="grid grid-cols-2 gap-2.5">
                   <button
                     onClick={handleExportJson}
-                    className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-semibold elevated-box hover:bg-[var(--bg-hover)]"
+                    className="flex items-center justify-center gap-2 py-2 px-3 rounded-xl ui-label font-semibold elevated-box hover:bg-[var(--bg-hover)]"
                   >
                     <Download className="w-3.5 h-3.5" />
                     {t('settings.exportJson')}
                   </button>
                   <button
                     onClick={handleExportCsv}
-                    className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-semibold elevated-box hover:bg-[var(--bg-hover)]"
+                    className="flex items-center justify-center gap-2 py-2 px-3 rounded-xl ui-label font-semibold elevated-box hover:bg-[var(--bg-hover)]"
                   >
                     <Download className="w-3.5 h-3.5" />
                     {t('settings.exportCsv')}
                   </button>
                   <button
                     onClick={() => handleImportJson('merge')}
-                    className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-semibold elevated-box hover:bg-[var(--bg-hover)]"
+                    className="flex items-center justify-center gap-2 py-2 px-3 rounded-xl ui-label font-semibold elevated-box hover:bg-[var(--bg-hover)]"
                   >
                     <Upload className="w-3.5 h-3.5" />
                     {t('settings.importMerge')}
                   </button>
                   <button
                     onClick={() => handleImportJson('replace')}
-                    className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-semibold elevated-box hover:bg-[var(--bg-hover)] text-rose-500"
+                    className="flex items-center justify-center gap-2 py-2 px-3 rounded-xl ui-label font-semibold elevated-box hover:bg-[var(--bg-hover)] text-rose-500"
                   >
                     <Upload className="w-3.5 h-3.5" />
                     {t('settings.importReplace')}
@@ -997,7 +1540,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <button
                   type="button"
                   onClick={onImportIcs}
-                  className="w-full flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-semibold accent-soft-badge border border-[var(--accent-border)] hover:brightness-105 transition-all"
+                  className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl ui-label font-semibold accent-soft-badge border border-[var(--accent-border)] hover:brightness-105 transition-all"
                 >
                   <CalendarPlus className="w-3.5 h-3.5" />
                   {t('ics.settingsButton')}
@@ -1006,11 +1549,393 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </>
           )}
 
+          {tab === 'shortcuts' && (() => {
+            const categoryMeta: Record<
+              ShortcutCategory,
+              { icon: React.ComponentType<{ className?: string }>; tint: string }
+            > = {
+              navigation: { icon: Compass, tint: '#60a5fa' },
+              calendar: { icon: CalendarDays, tint: '#34d399' },
+              actions: { icon: Zap, tint: '#f59e0b' },
+              appearance: { icon: Palette, tint: '#a78bfa' }
+            };
+            const customizedCount = Object.keys(customShortcuts).length;
+            const q = shortcutSearch.trim().toLowerCase();
+
+            const renderKeycap = (label: string, key: string) => (
+              <kbd
+                key={key}
+                className="inline-flex items-center justify-center min-w-[24px] h-[22px] px-1.5 rounded-md ui-meta font-mono font-bold leading-none select-none"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  color: 'var(--text-primary)',
+                  border: 'var(--border-w) solid var(--border-subtle)',
+                  boxShadow: '0 1.5px 0 var(--border-subtle)'
+                }}
+              >
+                {label}
+              </kbd>
+            );
+
+            return (
+              <div className="space-y-4">
+                {/* Header & Toolbar */}
+                <div className="rounded-2xl p-4 elevated-box flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                      style={{
+                        backgroundColor: 'var(--accent-soft)',
+                        color: 'var(--accent)',
+                        border: 'var(--border-w) solid var(--accent-border)'
+                      }}
+                    >
+                      <Keyboard className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <div className="ui-card-title font-bold">
+                          {t('shortcuts.title')}
+                        </div>
+                        <span
+                          className="ui-meta font-semibold px-2 py-0.5 rounded-full tabular-num"
+                          style={{
+                            backgroundColor: 'var(--bg-surface)',
+                            color: 'var(--text-muted)',
+                            border: 'var(--border-w) solid var(--border-subtle)'
+                          }}
+                        >
+                          {DEFAULT_SHORTCUTS.length}
+                        </span>
+                        {customizedCount > 0 && (
+                          <span className="ui-meta font-semibold px-2 py-0.5 rounded-full accent-soft-badge tabular-num">
+                            {customizedCount}
+                          </span>
+                        )}
+                      </div>
+                      <p className="ui-meta mt-0.5 truncate" style={{ color: 'var(--text-muted)' }}>
+                        {t('shortcuts.subtitle')}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <div className="relative">
+                      <Search
+                        className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                        style={{ color: 'var(--text-muted)' }}
+                      />
+                      <input
+                        type="text"
+                        value={shortcutSearch}
+                        onChange={(e) => setShortcutSearch(e.target.value)}
+                        placeholder={t('shortcuts.searchPlaceholder')}
+                        className="pl-8 pr-7 py-1.5 rounded-xl ui-label surface-card outline-none focus:ring-1 focus:ring-[var(--accent)] w-48 transition-all"
+                      />
+                      {shortcutSearch && (
+                        <button
+                          type="button"
+                          onClick={() => setShortcutSearch('')}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded hover:bg-[var(--bg-hover)]"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleResetAllShortcuts}
+                      disabled={customizedCount === 0}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl ui-label font-semibold surface-card hover:bg-[var(--bg-hover)] disabled:opacity-40 transition-all"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      {t('shortcuts.resetAll')}
+                    </button>
+                  </div>
+                </div>
+
+                {/* 2-Column Category Grid */}
+                <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
+                  {(['navigation', 'calendar', 'actions', 'appearance'] as ShortcutCategory[]).map(
+                    (category) => {
+                      const items = DEFAULT_SHORTCUTS.filter((def) => {
+                        if (def.category !== category) return false;
+                        if (!q) return true;
+                        const name = t(`shortcuts.items.${def.id}.name`).toLowerCase();
+                        const desc = t(`shortcuts.items.${def.id}.desc`).toLowerCase();
+                        const combo = getEffectiveShortcut(def.id, customShortcuts).toLowerCase();
+                        return name.includes(q) || desc.includes(q) || combo.includes(q);
+                      });
+                      if (items.length === 0) return null;
+
+                      const CatIcon = categoryMeta[category].icon;
+                      const catTint = categoryMeta[category].tint;
+
+                      return (
+                        <div
+                          key={category}
+                          className="rounded-2xl p-4 elevated-box space-y-2.5"
+                        >
+                          <div className="flex items-center justify-between gap-2 pb-1">
+                            <div className="flex items-center gap-2">
+                              <span
+                                className="w-6 h-6 rounded-lg flex items-center justify-center shrink-0"
+                                style={{
+                                  backgroundColor: `${catTint}1f`,
+                                  color: catTint
+                                }}
+                              >
+                                <CatIcon className="w-3.5 h-3.5" />
+                              </span>
+                              <span className="ui-card-title font-bold">
+                                {t(`shortcuts.categories.${category}`)}
+                              </span>
+                            </div>
+                            <span
+                              className="ui-meta font-semibold tabular-num"
+                              style={{ color: 'var(--text-muted)' }}
+                            >
+                              {items.length}
+                            </span>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            {items.map((def) => {
+                              const effective = getEffectiveShortcut(def.id, customShortcuts);
+                              const isCustomized = Object.prototype.hasOwnProperty.call(
+                                customShortcuts,
+                                def.id
+                              );
+                              const isRecording = recordingId === def.id;
+                              const keys = effective
+                                ? formatShortcutLabel(effective, isMac ? 'mac' : 'other')
+                                : [];
+                              const conflictForRow =
+                                shortcutConflict && shortcutConflict.id === def.id
+                                  ? shortcutConflict
+                                  : null;
+
+                              return (
+                                <div
+                                  key={def.id}
+                                  className="group rounded-xl px-3 py-2.5 transition-colors surface-card hover:bg-[var(--bg-hover)] space-y-2"
+                                  style={{
+                                    border: isRecording
+                                      ? 'var(--border-w) solid var(--accent)'
+                                      : 'var(--border-w) solid var(--border-subtle)',
+                                    boxShadow: isRecording
+                                      ? '0 0 0 2px var(--accent-soft)'
+                                      : undefined
+                                  }}
+                                >
+                                  <div className="flex items-center justify-between gap-3">
+                                    <div className="min-w-0">
+                                      <div className="flex items-center gap-1.5 min-w-0">
+                                        <span className="ui-label font-semibold truncate">
+                                          {t(`shortcuts.items.${def.id}.name`)}
+                                        </span>
+                                        {isCustomized && (
+                                          <span
+                                            className="w-1.5 h-1.5 rounded-full shrink-0"
+                                            style={{ backgroundColor: 'var(--accent)' }}
+                                          />
+                                        )}
+                                      </div>
+                                      <div
+                                        className="ui-meta truncate mt-0.5"
+                                        style={{ color: 'var(--text-muted)' }}
+                                      >
+                                        {t(`shortcuts.items.${def.id}.desc`)}
+                                      </div>
+                                    </div>
+
+                                    <div className="flex items-center gap-1 shrink-0">
+                                      {isCustomized && (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleResetShortcut(def.id)}
+                                          className="p-1.5 rounded-lg hover:bg-[var(--bg-elevated)] transition-colors"
+                                          style={{ color: 'var(--accent)' }}
+                                          title={t('shortcuts.resetOne')}
+                                        >
+                                          <RotateCcw className="w-3 h-3" />
+                                        </button>
+                                      )}
+
+                                      {effective && (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleDisableShortcut(def.id)}
+                                          className="p-1.5 rounded-lg opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-[var(--bg-elevated)] transition-all"
+                                          style={{ color: 'var(--text-muted)' }}
+                                          title={t('shortcuts.clear')}
+                                        >
+                                          <X className="w-3 h-3" />
+                                        </button>
+                                      )}
+
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setShortcutConflict(null);
+                                          setRecordingId(isRecording ? null : def.id);
+                                        }}
+                                        className={`px-2 py-1 rounded-lg transition-all flex items-center gap-1 ${
+                                          isRecording
+                                            ? 'accent-soft-badge animate-pulse'
+                                            : 'hover:brightness-105'
+                                        }`}
+                                        title={t('shortcuts.clickToEdit')}
+                                      >
+                                        {isRecording ? (
+                                          <span className="ui-meta font-semibold px-1">
+                                            {t('shortcuts.pressKeys')}
+                                          </span>
+                                        ) : keys.length > 0 ? (
+                                          keys.map((k, idx) => (
+                                            <React.Fragment key={`${def.id}-${idx}`}>
+                                              {idx > 0 && (
+                                                <span
+                                                  className="ui-meta font-semibold opacity-50"
+                                                  style={{ color: 'var(--text-muted)' }}
+                                                >
+                                                  +
+                                                </span>
+                                              )}
+                                              {renderKeycap(k, `${def.id}-k-${idx}`)}
+                                            </React.Fragment>
+                                          ))
+                                        ) : (
+                                          <span
+                                            className="ui-meta italic px-1.5 py-0.5 rounded-md"
+                                            style={{
+                                              color: 'var(--text-muted)',
+                                              border: 'var(--border-w) dashed var(--border-subtle)'
+                                            }}
+                                          >
+                                            {t('shortcuts.disabled')}
+                                          </span>
+                                        )}
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  {conflictForRow && (
+                                    <div
+                                      className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg ui-meta"
+                                      style={{
+                                        backgroundColor: 'rgba(245, 158, 11, 0.12)',
+                                        border: 'var(--border-w) solid rgba(245, 158, 11, 0.35)',
+                                        color: 'var(--text-primary)'
+                                      }}
+                                    >
+                                      <span>
+                                        {t('shortcuts.conflictWarning', {
+                                          combo: formatShortcutLabel(
+                                            conflictForRow.combo,
+                                            isMac ? 'mac' : 'other'
+                                          ).join(' + '),
+                                          other: t(
+                                            `shortcuts.items.${conflictForRow.conflictWith}.name`
+                                          )
+                                        })}
+                                      </span>
+                                      <div className="flex items-center gap-1.5">
+                                        <button
+                                          type="button"
+                                          onClick={handleApplyConflictOverride}
+                                          className="px-2 py-1 rounded-md ui-meta font-semibold bg-amber-500 text-white hover:brightness-105"
+                                        >
+                                          {t('shortcuts.override')}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setShortcutConflict(null)}
+                                          className="px-2 py-1 rounded-md ui-meta font-semibold elevated-box hover:bg-[var(--bg-hover)]"
+                                        >
+                                          {t('common.cancel')}
+                                        </button>
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    }
+                  )}
+                </div>
+
+                {/* Fixed interactions reference */}
+                <div className="rounded-2xl p-4 elevated-box space-y-3">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className="w-6 h-6 rounded-lg flex items-center justify-center shrink-0"
+                      style={{
+                        backgroundColor: 'var(--bg-surface)',
+                        color: 'var(--text-muted)',
+                        border: 'var(--border-w) solid var(--border-subtle)'
+                      }}
+                    >
+                      <MousePointerClick className="w-3.5 h-3.5" />
+                    </span>
+                    <span className="ui-card-title font-bold">
+                      {t('shortcuts.fixedTitle')}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {FIXED_INTERACTIONS.map((item) => {
+                      const keys = isMac ? item.keysMac : item.keysWin;
+                      return (
+                        <div
+                          key={item.id}
+                          className="rounded-xl px-3 py-2.5 surface-card flex items-center justify-between gap-3"
+                          style={{ border: 'var(--border-w) solid var(--border-subtle)' }}
+                        >
+                          <div className="min-w-0">
+                            <div className="ui-label font-semibold truncate">
+                              {t(`shortcuts.fixed.${item.id}.name`)}
+                            </div>
+                            <div
+                              className="ui-meta mt-0.5 line-clamp-2"
+                              style={{ color: 'var(--text-muted)' }}
+                            >
+                              {t(`shortcuts.fixed.${item.id}.desc`)}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            {keys.map((k, idx) => (
+                              <React.Fragment key={`${item.id}-${idx}`}>
+                                {idx > 0 && (
+                                  <span
+                                    className="ui-meta font-semibold opacity-50"
+                                    style={{ color: 'var(--text-muted)' }}
+                                  >
+                                    +
+                                  </span>
+                                )}
+                                {renderKeycap(k, `${item.id}-k-${idx}`)}
+                              </React.Fragment>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
           {statusMsg && (
-            <div className="p-3 rounded-xl text-xs font-medium accent-soft-badge">
+            <div className="p-3 rounded-xl text-xs font-medium accent-soft-badge animate-toast-in">
               {statusMsg}
             </div>
           )}
+          </div>
         </div>
       </div>
 

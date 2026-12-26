@@ -1,4 +1,5 @@
 import { isTrackerActiveOnDate, isTrackerDueOnDate } from './aggregations';
+import { getBreakSegments } from './holidays';
 import { PALETTE_IDS } from './palettes';
 import { entryKey } from './types';
 import type {
@@ -7,6 +8,7 @@ import type {
   AiPlanResult,
   AiScheduleTime,
   AppData,
+  BreakSegment,
   PaletteId,
   Tracker,
   ViewMode,
@@ -535,35 +537,59 @@ export function sanitizeAiPlan(
 
     if (type === 'create_break') {
       const name = typeof a.name === 'string' ? a.name.trim() : '';
-      const from =
+      const rawSegs = Array.isArray(a.segments)
+        ? a.segments
+            .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
+            .map((s) => ({
+              from: typeof s.from === 'string' && DATE_RE.test(s.from) ? s.from : '',
+              to: typeof s.to === 'string' && DATE_RE.test(s.to) ? s.to : '',
+              ...(typeof s.label === 'string' && s.label.trim()
+                ? { label: s.label.trim() }
+                : {})
+            }))
+            .filter((s) => s.from && s.to && s.from <= s.to)
+            .sort((x, y) => x.from.localeCompare(y.from))
+        : [];
+      const fallbackFrom =
         typeof a.from === 'string' && DATE_RE.test(a.from) ? a.from : '';
-      const to =
-        typeof a.to === 'string' && DATE_RE.test(a.to) ? a.to : from;
-      if (!name || !from || !to || to < from) {
+      const fallbackTo =
+        typeof a.to === 'string' && DATE_RE.test(a.to) ? a.to : fallbackFrom;
+      const segments: BreakSegment[] =
+        rawSegs.length > 0
+          ? rawSegs
+          : fallbackFrom && fallbackTo && fallbackTo >= fallbackFrom
+            ? [{ from: fallbackFrom, to: fallbackTo }]
+            : [];
+      if (!name || segments.length === 0) {
         warnings.push(`Skipped invalid break "${name || 'unnamed'}"`);
         continue;
       }
-      let trackerIds: string[] | 'all' = 'all';
-      if (a.trackerIds !== 'all' && Array.isArray(a.trackerIds)) {
-        const resolved = Array.from(
+      const from = segments.reduce(
+        (acc, s) => (s.from < acc ? s.from : acc),
+        segments[0].from
+      );
+      const to = segments.reduce(
+        (acc, s) => (s.to > acc ? s.to : acc),
+        segments[0].to
+      );
+      let trackerIds: string[] | 'all' = [];
+      if (a.trackerIds === 'all') {
+        trackerIds = 'all';
+      } else if (Array.isArray(a.trackerIds)) {
+        trackerIds = Array.from(
           new Set(
             a.trackerIds
               .map((id) => resolveTrackerId(id))
               .filter((id): id is string => Boolean(id))
           )
         );
-        if (resolved.length === 0) {
-          warnings.push(`Break "${name}" had no matching trackers; defaulting to all`);
-          trackerIds = 'all';
-        } else {
-          trackerIds = resolved;
-        }
       }
       actions.push({
         type: 'create_break',
         name,
         from,
         to,
+        segments,
         trackerIds,
         note: typeof a.note === 'string' && a.note.trim() ? a.note.trim() : undefined
       });
@@ -597,6 +623,22 @@ export function sanitizeAiPlan(
       }
       if (typeof rawPatch.to === 'string' && DATE_RE.test(rawPatch.to)) {
         patch.to = rawPatch.to;
+      }
+      if (Array.isArray(rawPatch.segments)) {
+        const validSegs = rawPatch.segments
+          .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
+          .map((s) => ({
+            from: typeof s.from === 'string' && DATE_RE.test(s.from) ? s.from : '',
+            to: typeof s.to === 'string' && DATE_RE.test(s.to) ? s.to : '',
+            ...(typeof s.label === 'string' && s.label.trim()
+              ? { label: s.label.trim() }
+              : {})
+          }))
+          .filter((s) => s.from && s.to && s.from <= s.to)
+          .sort((x, y) => x.from.localeCompare(y.from));
+        if (validSegs.length > 0) {
+          patch.segments = validSegs;
+        }
       }
       if (typeof rawPatch.note === 'string') {
         patch.note = rawPatch.note.trim();
@@ -660,6 +702,47 @@ export function sanitizeAiPlan(
         type: 'delete_break',
         breakId: existingBreak.id,
         breakName: existingBreak.name
+      });
+      continue;
+    }
+
+    if (type === 'create_holiday') {
+      const name = typeof a.name === 'string' ? a.name.trim() : '';
+      const date =
+        typeof a.date === 'string' && DATE_RE.test(a.date) ? a.date : '';
+      if (!name || !date) {
+        warnings.push(`Skipped invalid holiday "${name || 'unnamed'}"`);
+        continue;
+      }
+      actions.push({
+        type: 'create_holiday',
+        name,
+        date,
+        annual: a.annual !== false,
+        note: typeof a.note === 'string' && a.note.trim() ? a.note.trim() : undefined
+      });
+      continue;
+    }
+
+    if (type === 'delete_holiday') {
+      const existingHol = (currentData.customHolidays ?? []).find(
+        (h) =>
+          h.id === a.holidayId ||
+          (typeof a.holidayName === 'string' &&
+            h.name.toLowerCase() === a.holidayName.trim().toLowerCase()) ||
+          (typeof a.name === 'string' &&
+            h.name.toLowerCase() === a.name.trim().toLowerCase())
+      );
+      if (!existingHol) {
+        warnings.push(
+          `Skipped delete_holiday: holiday "${String(a.holidayId ?? a.holidayName ?? a.name ?? '')}" not found`
+        );
+        continue;
+      }
+      actions.push({
+        type: 'delete_holiday',
+        holidayId: existingHol.id,
+        holidayName: existingHol.name
       });
       continue;
     }
@@ -1190,8 +1273,17 @@ export function computeActionImpactWarnings(
         (b) => b.id === action.breakId
       );
       if (!existingBreak) continue;
-      const effFrom = action.patch.from ?? existingBreak.from;
-      const effTo = action.patch.to ?? existingBreak.to;
+      const effSegs =
+        action.patch.segments && action.patch.segments.length > 0
+          ? action.patch.segments
+          : action.patch.from || action.patch.to
+            ? [
+                {
+                  from: action.patch.from ?? existingBreak.from,
+                  to: action.patch.to ?? existingBreak.to
+                }
+              ]
+            : getBreakSegments(existingBreak);
       let nextIds = new Set(existingBreak.trackerIds);
       if (action.patch.trackerIds === 'all') {
         nextIds = new Set(
@@ -1205,7 +1297,7 @@ export function computeActionImpactWarnings(
 
       for (const dt of dayTasks) {
         if (!dt.trackerId || !nextIds.has(dt.trackerId)) continue;
-        if (dt.date < effFrom || dt.date > effTo) continue;
+        if (!effSegs.some((s) => dt.date >= s.from && dt.date <= s.to)) continue;
         if (dt.completed) continue;
         const entry = currentData.entries[entryKey(dt.trackerId, dt.date)];
         if (entry && entry.value > 0) continue;
@@ -1215,6 +1307,10 @@ export function computeActionImpactWarnings(
     }
 
     if (action.type === 'create_break') {
+      const segs =
+        action.segments && action.segments.length > 0
+          ? action.segments
+          : [{ from: action.from, to: action.to }];
       const affectedIds =
         action.trackerIds === 'all'
           ? new Set(
@@ -1223,7 +1319,7 @@ export function computeActionImpactWarnings(
           : new Set(action.trackerIds);
       for (const dt of dayTasks) {
         if (!dt.trackerId || !affectedIds.has(dt.trackerId)) continue;
-        if (dt.date < action.from || dt.date > action.to) continue;
+        if (!segs.some((s) => dt.date >= s.from && dt.date <= s.to)) continue;
         if (dt.completed) continue;
         const entry = currentData.entries[entryKey(dt.trackerId, dt.date)];
         if (entry && entry.value > 0) continue;

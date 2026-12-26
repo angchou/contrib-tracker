@@ -1,12 +1,18 @@
 import {
   addDays,
   calculateTrackerStats,
+  getTrackerActiveSegments,
   isTrackerDueOnDate,
   isTrackerEnded,
   parseLocalDate
 } from '../shared/aggregations';
+import {
+  getBreakSegments,
+  getHolidaysInRange,
+  isDateInBreak
+} from '../shared/holidays';
 import { entryKey } from '../shared/types';
-import type { AiPromptContext, AppData } from '../shared/types';
+import type { AiPromptContext, AppData, BreakSegment } from '../shared/types';
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -59,6 +65,7 @@ export interface RichAiContext {
     activeDays: number[];
     startDate: string;
     endDate: string | null;
+    activeSegments: Array<{ from: string; to: string | null; label?: string }>;
     pausedRanges?: Array<{ from: string; to: string; breakId?: string }>;
     palette: string;
     weeklyTarget: number | null;
@@ -121,9 +128,22 @@ export interface RichAiContext {
     name: string;
     from: string;
     to: string;
+    segments: BreakSegment[];
     trackerIds: string[];
     trackerNames: string[];
     note?: string;
+  }>;
+  customHolidays: Array<{
+    id: string;
+    name: string;
+    date: string;
+    annual: boolean;
+    note?: string;
+  }>;
+  holidays14Days: Array<{
+    name: string;
+    date: string;
+    kind: 'international' | 'custom';
   }>;
   healthSummary: {
     timeConflicts: Array<{
@@ -186,6 +206,7 @@ export function buildRichAiContext(
       activeDays: t.activeDays,
       startDate: t.startDate,
       endDate: t.endDate ?? null,
+      activeSegments: getTrackerActiveSegments(t),
       ...(t.pausedRanges && t.pausedRanges.length > 0
         ? { pausedRanges: t.pausedRanges }
         : {}),
@@ -255,7 +276,7 @@ export function buildRichAiContext(
     const d = addDays(todayStr, i);
     const day = DAY_NAMES[parseLocalDate(d).getDay()];
     const dayBreaks = breaksList
-      .filter((b) => d >= b.from && d <= b.to)
+      .filter((b) => isDateInBreak(b, d))
       .map((b) => b.name);
     const dayTasks = (tasksByDate.get(d) ?? []).sort((a, b) => {
       if (a.allDay !== b.allDay) return a.allDay ? -1 : 1;
@@ -329,10 +350,27 @@ export function buildRichAiContext(
     name: b.name,
     from: b.from,
     to: b.to,
+    segments: getBreakSegments(b),
     trackerIds: b.trackerIds,
     trackerNames: b.trackerIds.map((id) => trackerById.get(id)?.name ?? id),
     ...(b.note ? { note: truncateNote(b.note, 100) } : {})
   }));
+
+  const customHolidays = (data.customHolidays ?? []).map((h) => ({
+    id: h.id,
+    name: h.name,
+    date: h.date,
+    annual: Boolean(h.annual),
+    ...(h.note ? { note: truncateNote(h.note, 80) } : {})
+  }));
+
+  const holidays14Days = getHolidaysInRange(
+    todayStr,
+    addDays(todayStr, 13),
+    data.customHolidays,
+    data.settings.showInternationalHolidays ?? true,
+    data.settings.language
+  ).map((h) => ({ name: h.name, date: h.date, kind: h.kind }));
 
   // Pre-computed System Health Summary
   const timeConflicts: RichAiContext['healthSummary']['timeConflicts'] = [];
@@ -455,6 +493,8 @@ export function buildRichAiContext(
     recentEntries14Days,
     dayTasksLookup,
     breaks,
+    customHolidays,
+    holidays14Days,
     healthSummary: {
       timeConflicts,
       overdueStandaloneTasks,

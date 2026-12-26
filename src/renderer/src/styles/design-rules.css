@@ -1,0 +1,154 @@
+/* ==========================================================================
+ * ContribTracker — Single Source of Truth Design Rules
+ * --------------------------------------------------------------------------
+ * Change values here to update typography, card/modal sizing, border
+ * thickness, radii, and zoom density consistently across the entire app.
+ * See docs/DESIGN_RULES.md for usage guidelines.
+ * ========================================================================== */
+
+:root {
+  /* Border & Focus Ring */
+  --border-w: 1px;
+  --ring-w: 1.5px;
+
+  /* Border Radii */
+  --radius-card: 16px;
+  --radius-subcard: 12px;
+  --radius-control: 10px;
+  --radius-chip: 8px;
+
+  /* Component Spacing & Control Heights */
+  --pad-card: 16px;
+  --pad-subcard: 12px;
+  --pad-modal: 20px;
+  --h-control: 34px;
+
+  /* Typography Scale */
+  --fs-page-title: 1.5rem;   /* 24px */
+  --fs-card-title: 0.875rem; /* 14px */
+  --fs-body: 0.8125rem;      /* 13px */
+  --fs-label: 0.75rem;       /* 12px */
+  --fs-meta: 0.6875rem;      /* 11px */
+  --fs-micro: 0.625rem;      /* 10px — chart axes only */
+
+  /* Motion Tokens — Single Source of Truth (GPU-only: transform & opacity) */
+  --ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-pop: cubic-bezier(0.34, 1.32, 0.64, 1);
+  --dur-instant: 110ms;
+  --dur-fast: 155ms;
+  --dur-base: 210ms;
+  --dur-slow: 280ms;
+  --stagger-step: 28ms;
+}
+
+/* Reduced Motion (user toggle in Settings -> General) */
+html[data-motion='reduced'] *,
+html[data-motion='reduced'] *::before,
+html[data-motion='reduced'] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+
+/* Zoom-specific compensation (synced by App.tsx -> html[data-zoom]) */
+html[data-zoom='100'] {
+  --border-w: 1px;
+  --ring-w: 1.5px;
+  --pad-card: 16px;
+  --pad-subcard: 12px;
+  --pad-modal: 20px;
+  --h-control: 34px;
+}
+
+html[data-zoom='125'] {
+  --border-w: 0.85px;
+  --ring-w: 1.25px;
+  --pad-card: 15px;
+  --pad-subcard: 11px;
+  --pad-modal: 18px;
+  --h-control: 33px;
+}
+
+html[data-zoom='150'] {
+  --border-w: 0.75px;
+  --ring-w: 1px;
+  --pad-card: 13px;
+  --pad-subcard: 10px;
+  --pad-modal: 16px;
+  --h-control: 31px;
+}
+
+/* Global border-width synchronization for Tailwind `.border` utilities */
+.border {
+  border-width: var(--border-w);
+}
+.border-t {
+  border-top-width: var(--border-w);
+}
+.border-b {
+  border-bottom-width: var(--border-w);
+}
+.border-l {
+  border-left-width: var(--border-w);
+}
+.border-r {
+  border-right-width: var(--border-w);
+}
+
+/* Semantic Typography Classes */
+.ui-page-title {
+  font-size: var(--fs-page-title);
+  line-height: 1.25;
+}
+
+.ui-card-title {
+  font-size: var(--fs-card-title);
+  line-height: 1.35;
+}
+
+.ui-body {
+  font-size: var(--fs-body);
+  line-height: 1.45;
+}
+
+.ui-label {
+  font-size: var(--fs-label);
+  line-height: 1.4;
+}
+
+.ui-meta {
+  font-size: var(--fs-meta);
+  line-height: 1.35;
+}
+
+.ui-micro {
+  font-size: var(--fs-micro);
+  line-height: 1.2;
+}
+
+/* Semantic Container & Control Classes */
+.ui-card {
+  padding: var(--pad-card);
+  border-radius: var(--radius-card);
+}
+
+.ui-subcard {
+  padding: var(--pad-subcard);
+  border-radius: var(--radius-subcard);
+}
+
+.ui-modal {
+  padding: var(--pad-modal);
+  border-radius: var(--radius-card);
+}
+
+.ui-control {
+  min-height: var(--h-control);
+  border-radius: var(--radius-control);
+  font-size: var(--fs-label);
+}
+
+.ui-chip {
+  border-radius: var(--radius-chip);
+  font-size: var(--fs-meta);
+}

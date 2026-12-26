@@ -56,7 +56,7 @@ export const MonthView: React.FC<MonthViewProps> = ({
   return (
     <div className="space-y-4">
       {/* 12-Month Overview */}
-      <div className="surface-card rounded-2xl p-5">
+      <div className="surface-card ui-card">
         <div className="flex items-center justify-between mb-4">
           <h3 className="font-display font-bold text-base">
             {t('tracker.monthlyOverview', { year })}
@@ -93,7 +93,7 @@ export const MonthView: React.FC<MonthViewProps> = ({
                 <div className="mt-1.5 text-xl font-display font-bold tabular-num">
                   {ms.total}
                 </div>
-                <div className="text-[10px] opacity-80">
+                <div className="ui-meta opacity-80">
                   {ms.activeDays}/{ms.daysInMonth} {t('common.days')}
                 </div>
               </button>
@@ -103,7 +103,7 @@ export const MonthView: React.FC<MonthViewProps> = ({
       </div>
 
       {/* Detailed Month Calendar */}
-      <div className="surface-card rounded-2xl p-5">
+      <div className="surface-card ui-card">
         <h3 className="font-display font-bold text-base mb-4">
           {t('tracker.monthlyCalendar', {
             month: monthsFull[selectedMonth],

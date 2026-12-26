@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bell,
   Check,
   ChevronDown,
   Clock,
@@ -23,6 +24,8 @@ import {
   PASTEL_PALETTE_IDS
 } from '../../../shared/palettes';
 import type { DayTask, PaletteId, Tracker } from '../../../shared/types';
+import { DatePicker } from './ui/DatePicker';
+import { TimePicker } from './ui/TimePicker';
 
 export interface DayTaskSaveOptions {
   repeatOnTrackerDays?: boolean;
@@ -72,6 +75,12 @@ export const DayTaskModal: React.FC<DayTaskModalProps> = ({
     task?.startTime ?? initialStartTime ?? ''
   );
   const [endTime, setEndTime] = useState(task?.endTime ?? initialEndTime ?? '');
+  const [notifyEnabled, setNotifyEnabled] = useState<boolean>(
+    task?.notifyEnabled ?? true
+  );
+  const [notifyLeadMinutes, setNotifyLeadMinutes] = useState<number | undefined>(
+    task?.notifyLeadMinutes
+  );
   const [note, setNote] = useState(task?.note ?? '');
   const [completed, setCompleted] = useState(task?.completed ?? false);
   const initialFutureCount = useMemo(() => {
@@ -208,7 +217,10 @@ export const DayTaskModal: React.FC<DayTaskModalProps> = ({
           endTime: effectiveAllDay ? undefined : endTime.trim() || undefined,
           note: note.trim() || undefined,
           completed,
-          palette
+          palette,
+          notifyEnabled: effectiveAllDay ? undefined : notifyEnabled,
+          notifyLeadMinutes:
+            effectiveAllDay || !notifyEnabled ? undefined : notifyLeadMinutes
         },
         task,
         {
@@ -251,7 +263,7 @@ export const DayTaskModal: React.FC<DayTaskModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="surface-card rounded-2xl w-full max-w-md max-h-[90vh] overflow-y-auto p-6 space-y-5 animate-modal-in"
+        className="surface-card ui-modal w-full max-w-md max-h-[90vh] overflow-y-auto space-y-5 animate-modal-in"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
@@ -485,15 +497,14 @@ export const DayTaskModal: React.FC<DayTaskModalProps> = ({
                           })
                         : t('dayTask.repeatUntil')}
                     </label>
-                    <input
-                      type="date"
+                    <DatePicker
+                      size="sm"
                       min={date}
                       max={maxRepeatDate}
                       value={effectiveRepeatUntil}
-                      onChange={(e) => {
-                        if (e.target.value) setRepeatUntil(e.target.value);
+                      onChange={(val) => {
+                        if (val) setRepeatUntil(val);
                       }}
-                      className="px-2.5 py-1 rounded-lg text-xs tabular-num elevated-box focus:outline-none cursor-pointer"
                     />
                   </div>
                   {repeatDates.length > 0 && (
@@ -528,14 +539,14 @@ export const DayTaskModal: React.FC<DayTaskModalProps> = ({
               >
                 {t('dayTask.date')}
               </label>
-              <input
-                type="date"
-                required
+              <DatePicker
                 min={selectedTracker?.startDate || undefined}
                 max={selectedTracker?.endDate || undefined}
                 value={date}
-                onChange={(e) => setDate(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl text-sm tabular-num elevated-box focus:outline-none"
+                onChange={(val) => {
+                  if (val) setDate(val);
+                }}
+                className="w-full"
               />
             </div>
 
@@ -576,11 +587,10 @@ export const DayTaskModal: React.FC<DayTaskModalProps> = ({
                 >
                   {t('dayTask.startTime')}
                 </label>
-                <input
-                  type="time"
+                <TimePicker
                   value={startTime}
-                  onChange={(e) => setStartTime(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl text-sm tabular-num elevated-box focus:outline-none"
+                  onChange={setStartTime}
+                  className="w-full"
                 />
               </div>
               <div className="space-y-1.5">
@@ -590,13 +600,61 @@ export const DayTaskModal: React.FC<DayTaskModalProps> = ({
                 >
                   {t('dayTask.endTime')}
                 </label>
-                <input
-                  type="time"
+                <TimePicker
                   value={endTime}
-                  onChange={(e) => setEndTime(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl text-sm tabular-num elevated-box focus:outline-none"
+                  onChange={setEndTime}
+                  className="w-full"
                 />
               </div>
+            </div>
+          )}
+
+          {!allDay && (
+            <div className="p-3 rounded-xl elevated-box space-y-2">
+              <label className="flex items-center justify-between gap-2 cursor-pointer">
+                <span className="ui-label font-semibold inline-flex items-center gap-1.5">
+                  <Bell className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                  {t('notifications.taskNotifyToggle')}
+                </span>
+                <input
+                  type="checkbox"
+                  checked={notifyEnabled}
+                  onChange={(e) => setNotifyEnabled(e.target.checked)}
+                  className="w-4 h-4 accent-[var(--accent)] cursor-pointer"
+                />
+              </label>
+
+              {notifyEnabled && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setNotifyLeadMinutes(undefined)}
+                    className={`ui-press px-2 py-1 rounded-lg ui-meta font-semibold border ${
+                      notifyLeadMinutes === undefined
+                        ? 'accent-soft-badge border-[var(--accent)]'
+                        : 'surface-card hover:bg-[var(--bg-hover)]'
+                    }`}
+                  >
+                    {t('notifications.useDefault')}
+                  </button>
+                  {[0, 5, 10, 15, 30].map((min) => (
+                    <button
+                      key={min}
+                      type="button"
+                      onClick={() => setNotifyLeadMinutes(min)}
+                      className={`ui-press px-2 py-1 rounded-lg ui-meta font-semibold border tabular-num ${
+                        notifyLeadMinutes === min
+                          ? 'accent-soft-badge border-[var(--accent)]'
+                          : 'surface-card hover:bg-[var(--bg-hover)]'
+                      }`}
+                    >
+                      {min === 0
+                        ? t('notifications.atTime')
+                        : t('notifications.minutesBefore', { minutes: min })}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 

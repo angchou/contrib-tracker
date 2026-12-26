@@ -47,7 +47,7 @@ export const WeekView: React.FC<WeekViewProps> = ({
   return (
     <div className="space-y-4">
       {/* 52-week grid */}
-      <div className="surface-card rounded-2xl p-5">
+      <div className="surface-card ui-card">
         <div className="flex items-center justify-between mb-4">
           <div className="text-sm font-semibold">
             {t('views.week')} ({year})
@@ -85,7 +85,7 @@ export const WeekView: React.FC<WeekViewProps> = ({
                 title={`${t('tracker.weekLabel', { num: wk.weekNumber })} (${wk.startDate} → ${wk.endDate}): ${wk.total} ${unitLabel}${wk.percent !== null ? ` (${wk.percent}%)` : ''}`}
               >
                 <span className="font-bold">W{wk.weekNumber}</span>
-                <span className="text-[10px] opacity-85">{wk.total}</span>
+                <span className="ui-meta opacity-85">{wk.total}</span>
               </button>
             );
           })}
@@ -121,7 +121,7 @@ export const WeekView: React.FC<WeekViewProps> = ({
 
       {/* Selected Week Breakdown */}
       {activeWeek && (
-        <div className="surface-card rounded-2xl p-5">
+        <div className="surface-card ui-card">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <h3 className="font-display font-bold text-base">
               {t('tracker.weekDetail', {
@@ -165,7 +165,7 @@ export const WeekView: React.FC<WeekViewProps> = ({
                     )}
                   </div>
                   {day.note && (
-                    <div className="text-[10px] truncate mt-1 opacity-80">
+                    <div className="ui-meta truncate mt-1 opacity-80">
                       {day.note}
                     </div>
                   )}

@@ -1,4 +1,6 @@
-import { app, ipcMain, shell } from 'electron';
+import fs from 'node:fs';
+import path from 'node:path';
+import { app, dialog, ipcMain, shell } from 'electron';
 import type { BrowserWindow } from 'electron';
 import type {
   AiPlannedAction,
@@ -7,6 +9,7 @@ import type {
   AppRuntimeInfo,
   AppSettings,
   BreakPeriod,
+  CustomHoliday,
   DayTask,
   Tracker,
   UserProfile
@@ -25,6 +28,7 @@ import {
   pickAndParseIcsDialog,
   pickAvatarImageDialog
 } from './exportImport';
+import type { ReminderManager } from './reminder';
 import type { LocalJsonStore } from './store';
 import type { TrayManager } from './tray';
 import type { AppUpdater } from './updater';
@@ -33,9 +37,10 @@ export function registerIpcHandlers(deps: {
   store: LocalJsonStore;
   tray: TrayManager;
   updater: AppUpdater;
+  reminder: ReminderManager;
   getWindow: () => BrowserWindow | null;
 }): void {
-  const { store, tray, updater, getWindow } = deps;
+  const { store, tray, updater, reminder, getWindow } = deps;
   let lastAiSnapshot: AppData | null = null;
 
   const syncAfterMutation = () => {
@@ -165,6 +170,21 @@ export function registerIpcHandlers(deps: {
     return next;
   });
 
+  ipcMain.handle(
+    'app:createCustomHoliday',
+    (_e, input: Omit<CustomHoliday, 'id' | 'createdAt' | 'updatedAt'>) => {
+      return store.createCustomHoliday(input);
+    }
+  );
+
+  ipcMain.handle('app:updateCustomHoliday', (_e, hol: CustomHoliday) => {
+    return store.updateCustomHoliday(hol);
+  });
+
+  ipcMain.handle('app:deleteCustomHoliday', (_e, holidayId: string) => {
+    return store.deleteCustomHoliday(holidayId);
+  });
+
   ipcMain.handle('app:getAiKeyStatus', () => {
     return getAiKeyStatus(store.getDataDir());
   });
@@ -281,6 +301,95 @@ export function registerIpcHandlers(deps: {
     const err = await shell.openPath(store.getDataDir());
     return { ok: !err, error: err || undefined };
   });
+
+  ipcMain.handle('app:pickCustomSoundFile', async () => {
+    const win = getWindow();
+    const isVi = store.getData().settings.language === 'vi';
+    const res = await dialog.showOpenDialog(win ?? undefined!, {
+      title: isVi ? 'Chọn file âm thanh thông báo' : 'Choose Notification Audio',
+      properties: ['openFile'],
+      filters: [
+        {
+          name: isVi ? 'Âm thanh (MP3, WAV, OGG, M4A)' : 'Audio Files',
+          extensions: ['mp3', 'wav', 'ogg', 'm4a']
+        }
+      ]
+    });
+    if (res.canceled || res.filePaths.length === 0) {
+      return { ok: false, canceled: true };
+    }
+    const srcPath = res.filePaths[0];
+    try {
+      const stat = fs.statSync(srcPath);
+      if (stat.size > 15 * 1024 * 1024) {
+        return {
+          ok: false,
+          error: isVi
+            ? 'File âm thanh vượt quá 15MB.'
+            : 'Audio file exceeds 15MB limit.'
+        };
+      }
+      const soundsDir = path.join(store.getDataDir(), 'sounds');
+      fs.mkdirSync(soundsDir, { recursive: true });
+      const ext = path.extname(srcPath).toLowerCase() || '.mp3';
+      const origName = path.basename(srcPath);
+      const destFile = `custom-notification-${Date.now()}${ext}`;
+      fs.copyFileSync(srcPath, path.join(soundsDir, destFile));
+      return { ok: true, data: { filePath: destFile, fileName: origName } };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Failed to copy audio file'
+      };
+    }
+  });
+
+  ipcMain.handle('app:readCustomSoundFile', async (_e, fileName: string) => {
+    if (!fileName || fileName.includes('/') || fileName.includes('\\') || fileName.includes('..')) {
+      return { ok: false, error: 'Invalid sound filename' };
+    }
+    try {
+      const fullPath = path.join(store.getDataDir(), 'sounds', fileName);
+      if (!fs.existsSync(fullPath)) {
+        return { ok: false, error: 'Sound file not found' };
+      }
+      const buf = fs.readFileSync(fullPath);
+      const ext = path.extname(fileName).toLowerCase();
+      const mime =
+        ext === '.wav'
+          ? 'audio/wav'
+          : ext === '.ogg'
+          ? 'audio/ogg'
+          : ext === '.m4a'
+          ? 'audio/mp4'
+          : 'audio/mpeg';
+      return { ok: true, data: `data:${mime};base64,${buf.toString('base64')}` };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Failed to read audio file'
+      };
+    }
+  });
+
+  ipcMain.handle('app:clearCustomSoundFile', async (_e, fileName?: string) => {
+    if (fileName && !fileName.includes('/') && !fileName.includes('\\') && !fileName.includes('..')) {
+      const fullPath = path.join(store.getDataDir(), 'sounds', fileName);
+      try {
+        if (fs.existsSync(fullPath)) fs.unlinkSync(fullPath);
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+    return { ok: true };
+  });
+
+  ipcMain.handle(
+    'app:snoozeTaskNotification',
+    (_e, taskId: string, minutes: number) => {
+      reminder.snoozeTask(taskId, minutes);
+    }
+  );
 
   ipcMain.handle('app:getUpdateStatus', () => updater.getStatus());
   ipcMain.handle('app:checkForUpdates', () => updater.checkForUpdates());

@@ -1,7 +1,18 @@
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertCircle, MoreHorizontal, X } from 'lucide-react';
+import {
+  AlertCircle,
+  CalendarRange,
+  MoreHorizontal,
+  Plus,
+  Trash2,
+  X
+} from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import {
+  computeTrackerDateBounds,
+  getTrackerActiveSegments
+} from '../../../shared/aggregations';
 import {
   CLASSIC_PALETTE_IDS,
   getLevelColor,
@@ -13,9 +24,11 @@ import type {
   Thresholds,
   Tracker,
   TrackerMode,
+  TrackerSegment,
   WeekStart
 } from '../../../shared/types';
 import { ALL_WEEKDAYS, getLocalTodayString } from '../../../shared/validation';
+import { DatePicker } from './ui/DatePicker';
 
 interface TrackerModalProps {
   tracker?: Tracker;
@@ -101,10 +114,12 @@ export const TrackerModal: React.FC<TrackerModalProps> = ({
   const [activeDays, setActiveDays] = useState<number[]>(
     tracker?.activeDays?.length ? tracker.activeDays : [...ALL_WEEKDAYS]
   );
-  const [startDate, setStartDate] = useState<string>(
-    tracker?.startDate || getLocalTodayString()
+  const [activeSegments, setActiveSegments] = useState<TrackerSegment[]>(() =>
+    tracker
+      ? getTrackerActiveSegments(tracker).map((s) => ({ ...s }))
+      : [{ from: getLocalTodayString(), to: null }]
   );
-  const [endDate, setEndDate] = useState<string>(tracker?.endDate ?? '');
+  const [periodsModalOpen, setPeriodsModalOpen] = useState(false);
   const [stepError, setStepError] = useState<string | null>(null);
   const [palette, setPalette] = useState<PaletteId>(tracker?.palette ?? 'sage');
   const [showAllColors, setShowAllColors] = useState(
@@ -165,18 +180,22 @@ export const TrackerModal: React.FC<TrackerModalProps> = ({
       return false;
     }
     if (targetStep === 1) {
-      if (!startDate) {
+      if (
+        activeSegments.length === 0 ||
+        activeSegments.some((s) => !s.from)
+      ) {
         setStepError(t('tracker.startDate'));
         return false;
       }
-      if (earliestEntryDate && startDate > earliestEntryDate) {
+      if (activeSegments.some((s) => s.to && s.to < s.from)) {
+        setStepError(t('tracker.invalidEndDate'));
+        return false;
+      }
+      const { startDate: minStart } = computeTrackerDateBounds(activeSegments);
+      if (earliestEntryDate && minStart > earliestEntryDate) {
         setStepError(
           t('tracker.startDateLockedHint', { date: earliestEntryDate })
         );
-        return false;
-      }
-      if (endDate && endDate < startDate) {
-        setStepError(t('tracker.invalidEndDate'));
         return false;
       }
     }
@@ -184,20 +203,31 @@ export const TrackerModal: React.FC<TrackerModalProps> = ({
     return true;
   };
 
-  const buildPayload = (): Omit<Tracker, 'id' | 'createdAt'> => ({
-    name: name.trim(),
-    description: description.trim(),
-    mode,
-    activeDays,
-    startDate,
-    endDate: endDate || null,
-    pausedRanges: tracker?.pausedRanges ?? [],
-    unit: mode === 'count' ? unit.trim() : '',
-    palette,
-    thresholds,
-    weeklyTarget: parseOptionalTarget(weeklyTargetStr),
-    monthlyTarget: parseOptionalTarget(monthlyTargetStr)
-  });
+  const buildPayload = (): Omit<Tracker, 'id' | 'createdAt'> => {
+    const cleaned = activeSegments
+      .map((s) => ({
+        from: s.from,
+        to: s.to || null,
+        ...(s.label?.trim() ? { label: s.label.trim() } : {})
+      }))
+      .sort((a, b) => a.from.localeCompare(b.from));
+    const bounds = computeTrackerDateBounds(cleaned);
+    return {
+      name: name.trim(),
+      description: description.trim(),
+      mode,
+      activeDays,
+      startDate: bounds.startDate,
+      endDate: bounds.endDate,
+      activeSegments: cleaned,
+      pausedRanges: (tracker?.pausedRanges ?? []).filter((r) => Boolean(r.breakId)),
+      unit: mode === 'count' ? unit.trim() : '',
+      palette,
+      thresholds,
+      weeklyTarget: parseOptionalTarget(weeklyTargetStr),
+      monthlyTarget: parseOptionalTarget(monthlyTargetStr)
+    };
+  };
 
   const handleNext = () => {
     if (!validateStep(step)) return;
@@ -382,7 +412,7 @@ export const TrackerModal: React.FC<TrackerModalProps> = ({
                       {t('tracker.description')}
                     </label>
                     <span
-                      className="text-[10px]"
+                      className="ui-meta"
                       style={{ color: 'var(--text-muted)' }}
                     >
                       {t('tracker.optional')}
@@ -405,7 +435,7 @@ export const TrackerModal: React.FC<TrackerModalProps> = ({
                       {t('tracker.unit')}
                     </label>
                     <span
-                      className="text-[10px]"
+                      className="ui-meta"
                       style={{ color: 'var(--text-muted)' }}
                     >
                       {t('tracker.optional')}
@@ -421,64 +451,160 @@ export const TrackerModal: React.FC<TrackerModalProps> = ({
               </>
             )}
 
-            {/* Step 2: Schedule (Start, End, Active Days, Weekly/Monthly Target) */}
+            {/* Step 2: Schedule (Active Segments, Active Days, Weekly/Monthly Target) */}
             {step === 1 && (
               <>
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1.5">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
                     <label
-                      className="text-xs font-semibold block"
+                      className="ui-label font-semibold"
                       style={{ color: 'var(--text-secondary)' }}
                     >
-                      {t('tracker.startDate')}{' '}
+                      {activeSegments.length > 1
+                        ? `${t('tracker.activePeriods')} (${activeSegments.length})`
+                        : t('tracker.activePeriods')}{' '}
                       <span className="text-rose-500">*</span>
                     </label>
-                    <input
-                      type="date"
-                      required
-                      max={earliestEntryDate || undefined}
-                      value={startDate}
-                      onChange={(e) => {
-                        setStartDate(e.target.value);
-                        setStepError(null);
-                      }}
-                      className="w-full px-3 py-2 rounded-xl text-sm tabular-num elevated-box focus:outline-none"
-                    />
+                    {activeSegments.length <= 1 ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const todayStr = getLocalTodayString();
+                          setActiveSegments((prev) => [
+                            ...prev,
+                            { from: todayStr, to: null }
+                          ]);
+                          setPeriodsModalOpen(true);
+                          setStepError(null);
+                        }}
+                        className="inline-flex items-center gap-1 ui-meta font-semibold hover:underline"
+                        style={{ color: 'var(--accent)' }}
+                      >
+                        <Plus className="w-3 h-3" />
+                        {t('tracker.addPeriod')}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setPeriodsModalOpen(true)}
+                        className="inline-flex items-center gap-1 ui-meta font-semibold hover:underline"
+                        style={{ color: 'var(--accent)' }}
+                      >
+                        <CalendarRange className="w-3 h-3" />
+                        {t('tracker.managePeriods')}
+                      </button>
+                    )}
                   </div>
 
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-1">
-                      <label
-                        className="text-xs font-semibold"
-                        style={{ color: 'var(--text-secondary)' }}
-                      >
-                        {t('tracker.endDate')}
-                      </label>
-                      {endDate && (
+                  {activeSegments.length <= 1 ? (
+                    (() => {
+                      const seg = activeSegments[0] ?? {
+                        from: getLocalTodayString(),
+                        to: null
+                      };
+                      return (
+                        <div className="grid grid-cols-2 gap-3">
+                          <div className="space-y-1">
+                            <span
+                              className="ui-meta block"
+                              style={{ color: 'var(--text-muted)' }}
+                            >
+                              {t('tracker.startDate')}
+                            </span>
+                            <DatePicker
+                              max={earliestEntryDate || undefined}
+                              value={seg.from}
+                              onChange={(val) => {
+                                if (!val) return;
+                                setActiveSegments([{ ...seg, from: val }]);
+                                setStepError(null);
+                              }}
+                              className="w-full"
+                            />
+                          </div>
+
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between gap-1">
+                              <span
+                                className="ui-meta"
+                                style={{ color: 'var(--text-muted)' }}
+                              >
+                                {t('tracker.endDate')}
+                              </span>
+                              {seg.to ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setActiveSegments([{ ...seg, to: null }]);
+                                    setStepError(null);
+                                  }}
+                                  className="ui-meta hover:underline"
+                                  style={{ color: 'var(--accent)' }}
+                                >
+                                  {t('tracker.ongoing')}
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const todayStr = getLocalTodayString();
+                                    const endVal =
+                                      todayStr < seg.from ? seg.from : todayStr;
+                                    setActiveSegments([{ ...seg, to: endVal }]);
+                                    setStepError(null);
+                                  }}
+                                  className="ui-meta hover:underline"
+                                  style={{ color: 'var(--text-muted)' }}
+                                >
+                                  {t('tracker.endTodayBtn')}
+                                </button>
+                              )}
+                            </div>
+                            <DatePicker
+                              min={seg.from}
+                              value={seg.to ?? ''}
+                              allowClear
+                              placeholder={t('tracker.ongoing')}
+                              onChange={(val) => {
+                                setActiveSegments([{ ...seg, to: val || null }]);
+                                setStepError(null);
+                              }}
+                              className="w-full"
+                            />
+                          </div>
+                        </div>
+                      );
+                    })()
+                  ) : (
+                    (() => {
+                      const sorted = [...activeSegments].sort((a, b) =>
+                        a.from.localeCompare(b.from)
+                      );
+                      const latest = sorted[sorted.length - 1];
+                      const earlierCount = sorted.length - 1;
+                      return (
                         <button
                           type="button"
-                          onClick={() => {
-                            setEndDate('');
-                            setStepError(null);
-                          }}
-                          className="text-[11px] font-medium hover:underline"
-                          style={{ color: 'var(--text-muted)' }}
+                          onClick={() => setPeriodsModalOpen(true)}
+                          className="w-full px-3 py-2.5 rounded-xl elevated-box hover:bg-[var(--bg-hover)] text-left transition-colors flex items-center justify-between gap-2"
                         >
-                          {t('tracker.ongoing')}
+                          <span
+                            className="ui-label tabular-num font-medium truncate"
+                            style={{ color: 'var(--text-primary)' }}
+                          >
+                            {latest.label ? `${latest.label}: ` : ''}
+                            {latest.from} → {latest.to || t('tracker.ongoing')}
+                          </span>
+                          <span
+                            className="ui-meta tabular-num font-semibold px-2 py-0.5 rounded-md surface-card shrink-0"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            +{earlierCount}
+                          </span>
                         </button>
-                      )}
-                    </div>
-                    <input
-                      type="date"
-                      min={startDate}
-                      value={endDate}
-                      onChange={(e) => {
-                        setEndDate(e.target.value);
-                        setStepError(null);
-                      }}
-                      className="w-full px-3 py-2 rounded-xl text-sm tabular-num elevated-box focus:outline-none"
-                    />
-                  </div>
+                      );
+                    })()
+                  )}
                 </div>
 
                 <div className="space-y-2">
@@ -548,7 +674,7 @@ export const TrackerModal: React.FC<TrackerModalProps> = ({
                         {t('tracker.weeklyTarget')}
                       </label>
                       <span
-                        className="text-[10px]"
+                        className="ui-meta"
                         style={{ color: 'var(--text-muted)' }}
                       >
                         {t('tracker.optional')}
@@ -572,7 +698,7 @@ export const TrackerModal: React.FC<TrackerModalProps> = ({
                         {t('tracker.monthlyTarget')}
                       </label>
                       <span
-                        className="text-[10px]"
+                        className="ui-meta"
                         style={{ color: 'var(--text-muted)' }}
                       >
                         {t('tracker.optional')}
@@ -796,6 +922,212 @@ export const TrackerModal: React.FC<TrackerModalProps> = ({
           </div>
         </form>
       </div>
+
+      {/* Dedicated Active Periods Modal (used when managing >1 period) */}
+      {periodsModalOpen && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/55 backdrop-blur-xs p-4 animate-modal-backdrop"
+          onClick={(e) => {
+            e.stopPropagation();
+            setPeriodsModalOpen(false);
+          }}
+        >
+          <div
+            className="surface-card ui-modal w-full max-w-lg h-[460px] max-h-[82vh] flex flex-col overflow-hidden animate-modal-in"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              className="pb-3 border-b flex items-center justify-between gap-2 shrink-0"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <CalendarRange
+                  className="w-4 h-4 shrink-0"
+                  style={{ color: 'var(--accent)' }}
+                />
+                <h3 className="font-display font-bold text-base truncate">
+                  {t('tracker.activePeriods')} ({activeSegments.length})
+                </h3>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const todayStr = getLocalTodayString();
+                    setActiveSegments((prev) => [
+                      ...prev,
+                      { from: todayStr, to: null }
+                    ]);
+                    setStepError(null);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg ui-meta font-semibold accent-soft-badge hover:brightness-105"
+                >
+                  <Plus className="w-3 h-3" />
+                  {t('tracker.addPeriod')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPeriodsModalOpen(false)}
+                  className="p-1.5 rounded-lg hover:bg-[var(--bg-elevated)]"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto py-3 space-y-2.5 pr-0.5">
+              {activeSegments.map((seg, idx) => (
+                <div
+                  key={idx}
+                  className="ui-subcard elevated-box space-y-2"
+                >
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="space-y-1">
+                      <span
+                        className="ui-meta block"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        {t('tracker.startDate')}
+                      </span>
+                      <DatePicker
+                        size="sm"
+                        variant="surface"
+                        max={
+                          idx === 0 && earliestEntryDate
+                            ? earliestEntryDate
+                            : undefined
+                        }
+                        value={seg.from}
+                        onChange={(val) => {
+                          if (!val) return;
+                          setActiveSegments((prev) =>
+                            prev.map((s, i) =>
+                              i === idx ? { ...s, from: val } : s
+                            )
+                          );
+                          setStepError(null);
+                        }}
+                        className="w-full"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <span
+                          className="ui-meta"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          {t('tracker.endDate')}
+                        </span>
+                        {seg.to ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveSegments((prev) =>
+                                prev.map((s, i) =>
+                                  i === idx ? { ...s, to: null } : s
+                                )
+                              );
+                              setStepError(null);
+                            }}
+                            className="ui-meta hover:underline"
+                            style={{ color: 'var(--accent)' }}
+                          >
+                            {t('tracker.ongoing')}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const todayStr = getLocalTodayString();
+                              const endVal =
+                                todayStr < seg.from ? seg.from : todayStr;
+                              setActiveSegments((prev) =>
+                                prev.map((s, i) =>
+                                  i === idx ? { ...s, to: endVal } : s
+                                )
+                              );
+                              setStepError(null);
+                            }}
+                            className="ui-meta hover:underline"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            {t('tracker.endTodayBtn')}
+                          </button>
+                        )}
+                      </div>
+                      <DatePicker
+                        size="sm"
+                        variant="surface"
+                        min={seg.from}
+                        value={seg.to ?? ''}
+                        allowClear
+                        placeholder={t('tracker.ongoing')}
+                        onChange={(val) => {
+                          setActiveSegments((prev) =>
+                            prev.map((s, i) =>
+                              i === idx ? { ...s, to: val || null } : s
+                            )
+                          );
+                          setStepError(null);
+                        }}
+                        className="w-full"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={seg.label ?? ''}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setActiveSegments((prev) =>
+                          prev.map((s, i) =>
+                            i === idx ? { ...s, label: val } : s
+                          )
+                        );
+                      }}
+                      placeholder={t('tracker.periodLabelPlaceholder')}
+                      className="flex-1 px-2.5 py-1.5 rounded-lg ui-meta surface-card focus:outline-none"
+                    />
+                    {activeSegments.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = activeSegments.filter((_, i) => i !== idx);
+                          setActiveSegments(next);
+                          setStepError(null);
+                          if (next.length <= 1) {
+                            setPeriodsModalOpen(false);
+                          }
+                        }}
+                        className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/10"
+                        title={t('common.delete')}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div
+              className="pt-3 border-t flex items-center justify-end shrink-0"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              <button
+                type="button"
+                onClick={() => setPeriodsModalOpen(false)}
+                className="px-5 py-2 rounded-xl ui-label font-semibold accent-btn"
+              >
+                {t('common.done')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

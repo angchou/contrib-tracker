@@ -330,7 +330,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </span>
 
               <span
-                className="text-[10px] p-1 rounded-md opacity-70"
+                className="ui-meta p-1 rounded-md opacity-70"
                 style={{
                   backgroundColor: 'var(--bg-app)',
                   color: 'var(--text-secondary)'
@@ -435,7 +435,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         createPortal(
           <div
             ref={menuRef}
-            className="fixed z-[65] w-52 surface-card rounded-xl p-1.5 shadow-xl border animate-modal-in space-y-0.5"
+            className="fixed z-[65] w-52 surface-card rounded-xl p-1.5 shadow-xl border animate-popover-in space-y-0.5"
             style={{
               left: contextMenu.x,
               top: contextMenu.y,
@@ -506,7 +506,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </span>
               {endHovering && endHoldProgress < 100 && (
                 <span
-                  className="relative z-10 text-[10px] tabular-num font-semibold"
+                  className="relative z-10 ui-meta tabular-num font-semibold"
                   style={{ color: 'var(--text-muted)' }}
                 >
                   {Math.ceil(((100 - endHoldProgress) / 100) * 5)}s
