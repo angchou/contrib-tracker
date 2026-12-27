@@ -97,7 +97,7 @@ export const DatePicker: React.FC<DatePickerProps> = ({
   const updatePosition = () => {
     const rect = triggerRef.current?.getBoundingClientRect();
     if (!rect) return;
-    const popW = showYearInPopover ? 264 : 188;
+    const popW = showYearInPopover ? 300 : 216;
     const popH = 290;
     const margin = 8;
     const fitsBelow = rect.bottom + popH + margin <= window.innerHeight;
@@ -232,7 +232,7 @@ export const DatePicker: React.FC<DatePickerProps> = ({
             onClick={(e) => e.stopPropagation()}
             onMouseDown={(e) => e.stopPropagation()}
             className={`fixed z-[120] surface-card rounded-2xl p-3 shadow-2xl animate-popover-in ${
-              showYearInPopover ? 'w-[264px]' : 'w-[188px]'
+              showYearInPopover ? 'w-[300px]' : 'w-[216px]'
             }`}
             style={{
               top: pos.top,

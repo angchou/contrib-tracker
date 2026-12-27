@@ -120,7 +120,7 @@ export const BreakModal: React.FC<BreakModalProps> = ({
     btnEl: HTMLButtonElement
   ) => {
     const rect = btnEl.getBoundingClientRect();
-    const popW = 280;
+    const popW = 340;
     const popH = 260;
     const margin = 10;
     const fitsBelow = rect.bottom + popH + margin <= window.innerHeight;
@@ -437,7 +437,7 @@ export const BreakModal: React.FC<BreakModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="surface-card ui-modal w-full max-w-md max-h-[90vh] overflow-y-auto space-y-5 animate-modal-in"
+        className="surface-card ui-modal w-full max-w-xl max-h-[90vh] overflow-y-auto space-y-5 animate-modal-in"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
@@ -846,7 +846,7 @@ export const BreakModal: React.FC<BreakModalProps> = ({
             }}
           >
             <div
-              className="surface-card ui-modal w-full max-w-lg h-[560px] max-h-[86vh] flex flex-col overflow-hidden animate-modal-in"
+              className="surface-card ui-modal w-full max-w-2xl h-[560px] max-h-[86vh] flex flex-col overflow-hidden animate-modal-in"
               onClick={(e) => e.stopPropagation()}
             >
               {/* Header */}
@@ -1249,7 +1249,7 @@ export const BreakModal: React.FC<BreakModalProps> = ({
               ref={rangePopoverRef}
               onMouseDown={(e) => e.stopPropagation()}
               onClick={(e) => e.stopPropagation()}
-              className="fixed z-[130] w-[280px] surface-card rounded-2xl p-3 shadow-2xl animate-popover-in space-y-2.5"
+              className="fixed z-[130] w-[340px] surface-card rounded-2xl p-3 shadow-2xl animate-popover-in space-y-2.5"
               style={{
                 top: rangeTrackerPopover.top,
                 left: rangeTrackerPopover.left,

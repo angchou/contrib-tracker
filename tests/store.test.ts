@@ -572,4 +572,55 @@ describe('LocalJsonStore', () => {
     );
     expect(afterDeleteBatch.dayTasks).toHaveLength(0);
   });
+
+  it('persists previousStartTime/previousEndTime when moving a task to All Day and restoring it', () => {
+    const userDir = makeTempDir();
+    const store = new LocalJsonStore({ userDataDir: userDir });
+
+    const created = store.createDayTask({
+      date: '2026-12-26',
+      title: 'Deep Work',
+      allDay: false,
+      startTime: '09:00',
+      endTime: '11:30',
+      completed: false,
+      palette: 'cobalt'
+    });
+    const task = created.dayTasks[0];
+    expect(task.startTime).toBe('09:00');
+    expect(task.endTime).toBe('11:30');
+
+    // Move to All Day while saving previous slot
+    store.updateDayTask({
+      ...task,
+      allDay: true,
+      startTime: undefined,
+      endTime: undefined,
+      previousStartTime: task.startTime,
+      previousEndTime: task.endTime
+    });
+
+    const reloaded = new LocalJsonStore({ userDataDir: userDir });
+    const allDayTask = reloaded.getData().dayTasks[0];
+    expect(allDayTask.allDay).toBe(true);
+    expect(allDayTask.startTime).toBeUndefined();
+    expect(allDayTask.previousStartTime).toBe('09:00');
+    expect(allDayTask.previousEndTime).toBe('11:30');
+
+    // Restore previous time slot
+    reloaded.updateDayTask({
+      ...allDayTask,
+      allDay: false,
+      startTime: allDayTask.previousStartTime,
+      endTime: allDayTask.previousEndTime,
+      previousStartTime: undefined,
+      previousEndTime: undefined
+    });
+
+    const restored = new LocalJsonStore({ userDataDir: userDir }).getData().dayTasks[0];
+    expect(restored.allDay).toBe(false);
+    expect(restored.startTime).toBe('09:00');
+    expect(restored.endTime).toBe('11:30');
+    expect(restored.previousStartTime).toBeUndefined();
+  });
 });

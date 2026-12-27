@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom';
 import {
   AlertCircle,
   CalendarRange,
-  MoreHorizontal,
   Plus,
   Trash2,
   X
@@ -13,12 +12,7 @@ import {
   computeTrackerDateBounds,
   getTrackerActiveSegments
 } from '../../../shared/aggregations';
-import {
-  CLASSIC_PALETTE_IDS,
-  getLevelColor,
-  PALETTES,
-  PASTEL_PALETTE_IDS
-} from '../../../shared/palettes';
+import { getLevelColor } from '../../../shared/palettes';
 import type {
   PaletteId,
   Thresholds,
@@ -29,6 +23,7 @@ import type {
 } from '../../../shared/types';
 import { ALL_WEEKDAYS, getLocalTodayString } from '../../../shared/validation';
 import { DatePicker } from './ui/DatePicker';
+import { PagedColorPicker } from './ui/PagedColorPicker';
 
 interface TrackerModalProps {
   tracker?: Tracker;
@@ -107,6 +102,7 @@ export const TrackerModal: React.FC<TrackerModalProps> = ({
 }) => {
   const { t } = useTranslation();
   const [step, setStep] = useState<number>(0);
+  const [stepDir, setStepDir] = useState<'left' | 'right'>('right');
   const [name, setName] = useState(tracker?.name ?? '');
   const [description, setDescription] = useState(tracker?.description ?? '');
   const [unit, setUnit] = useState(tracker?.unit ?? '');
@@ -122,9 +118,6 @@ export const TrackerModal: React.FC<TrackerModalProps> = ({
   const [periodsModalOpen, setPeriodsModalOpen] = useState(false);
   const [stepError, setStepError] = useState<string | null>(null);
   const [palette, setPalette] = useState<PaletteId>(tracker?.palette ?? 'sage');
-  const [showAllColors, setShowAllColors] = useState(
-    tracker ? !PASTEL_PALETTE_IDS.slice(0, 5).includes(tracker.palette) : false
-  );
   const [thresholds, setThresholds] = useState<Thresholds>(
     tracker?.thresholds ?? { l1: 1, l2: 3, l3: 5, l4: 8 }
   );
@@ -170,8 +163,7 @@ export const TrackerModal: React.FC<TrackerModalProps> = ({
   const steps = [
     t('tracker.stepBasics'),
     t('tracker.stepSchedule'),
-    t('tracker.stepMode'),
-    t('tracker.stepColor')
+    t('tracker.stepModeColor')
   ];
 
   const validateStep = (targetStep: number): boolean => {
@@ -231,11 +223,13 @@ export const TrackerModal: React.FC<TrackerModalProps> = ({
 
   const handleNext = () => {
     if (!validateStep(step)) return;
+    setStepDir('right');
     setStep((s) => Math.min(steps.length - 1, s + 1));
   };
 
   const handleBack = () => {
     setStepError(null);
+    setStepDir('left');
     setStep((s) => Math.max(0, s - 1));
   };
 
@@ -279,42 +273,13 @@ export const TrackerModal: React.FC<TrackerModalProps> = ({
     // On the last input, let the form submit naturally (Next / Create / Save)
   };
 
-  const renderPaletteCard = (pid: PaletteId) => {
-    const spec = PALETTES[pid];
-    const selected = palette === pid;
-    return (
-      <button
-        key={pid}
-        type="button"
-        onClick={() => setPalette(pid)}
-        className="py-2.5 px-2 rounded-xl border flex items-center justify-center transition-all hover:-translate-y-0.5"
-        style={{
-          backgroundColor: 'var(--bg-elevated)',
-          borderColor: selected ? spec.swatch : 'var(--border-subtle)',
-          boxShadow: selected ? `0 0 0 1.5px ${spec.swatch}` : undefined
-        }}
-        title={t(`palettes.${pid}`)}
-      >
-        <div className="flex gap-1">
-          {([1, 2, 3, 4] as const).map((lvl) => (
-            <span
-              key={lvl}
-              className="w-3 h-3 rounded-[3px]"
-              style={{ backgroundColor: getLevelColor(pid, lvl, isDark) }}
-            />
-          ))}
-        </div>
-      </button>
-    );
-  };
-
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs p-4 animate-modal-backdrop"
       onClick={onClose}
     >
       <div
-        className="surface-card rounded-2xl w-full max-w-lg h-[500px] max-h-[88vh] flex flex-col overflow-hidden animate-modal-in"
+        className="surface-card rounded-2xl w-full max-w-2xl h-[540px] max-h-[88vh] flex flex-col overflow-hidden animate-modal-in"
         onClick={(e) => e.stopPropagation()}
       >
         <div
@@ -332,9 +297,9 @@ export const TrackerModal: React.FC<TrackerModalProps> = ({
           </button>
         </div>
 
-        {/* Stepper */}
+        {/* Stepper (3 compact steps: Basics, Schedule, Mode & Color) */}
         <div
-          className="px-6 py-2.5 border-b grid grid-cols-4 gap-1.5 shrink-0"
+          className="px-6 py-2.5 border-b grid grid-cols-3 gap-2 shrink-0"
           style={{ borderColor: 'var(--border-subtle)' }}
         >
           {steps.map((label, idx) => {
@@ -347,6 +312,7 @@ export const TrackerModal: React.FC<TrackerModalProps> = ({
                 onClick={() => {
                   if (tracker || idx <= step || validateStep(step)) {
                     setStepError(null);
+                    setStepDir(idx >= step ? 'right' : 'left');
                     setStep(idx);
                   }
                 }}
@@ -380,7 +346,15 @@ export const TrackerModal: React.FC<TrackerModalProps> = ({
           onKeyDown={handleFormKeyDown}
           className="flex-1 min-h-0 flex flex-col overflow-hidden"
         >
-          <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5 space-y-4">
+          <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5">
+            <div
+              key={step}
+              className={`space-y-4 ${
+                stepDir === 'right'
+                  ? 'animate-slide-in-right'
+                  : 'animate-slide-in-left'
+              }`}
+            >
             {/* Step 1: Basics (Name, Description, Unit) */}
             {step === 0 && (
               <>
@@ -810,67 +784,30 @@ export const TrackerModal: React.FC<TrackerModalProps> = ({
                     </div>
                   </div>
                 )}
-              </>
-            )}
 
-            {/* Step 4: Color Palette */}
-            {step === 3 && (
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
+                {/* Merged Color Palette (horizontal paged picker -> zero vertical CLS) */}
+                <div className="space-y-2 pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
                   <label
-                    className="text-xs font-semibold"
+                    className="text-xs font-semibold block"
                     style={{ color: 'var(--text-secondary)' }}
                   >
                     {t('tracker.palette')}
                   </label>
-                  <button
-                    type="button"
-                    onClick={() => setShowAllColors((v) => !v)}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium elevated-box hover:bg-[var(--bg-hover)] transition-colors"
-                  >
-                    <MoreHorizontal className="w-3.5 h-3.5" />
-                    <span>
-                      {showAllColors
-                        ? t('tracker.fewerColors')
-                        : t('tracker.moreColors')}
-                    </span>
-                  </button>
+                  <PagedColorPicker
+                    value={palette}
+                    onChange={setPalette}
+                    isDark={isDark}
+                    variant="card"
+                    pageSize={5}
+                  />
                 </div>
-
-                <div className="space-y-1.5">
-                  <div
-                    className="text-[11px] font-medium"
-                    style={{ color: 'var(--text-muted)' }}
-                  >
-                    {t('tracker.pastelPalettes')}
-                  </div>
-                  <div className="grid grid-cols-5 gap-2">
-                    {(showAllColors
-                      ? PASTEL_PALETTE_IDS
-                      : PASTEL_PALETTE_IDS.slice(0, 5)
-                    ).map(renderPaletteCard)}
-                  </div>
-                </div>
-
-                {showAllColors && (
-                  <div className="space-y-1.5 pt-1">
-                    <div
-                      className="text-[11px] font-medium"
-                      style={{ color: 'var(--text-muted)' }}
-                    >
-                      {t('tracker.classicPalettes')}
-                    </div>
-                    <div className="grid grid-cols-5 gap-2">
-                      {CLASSIC_PALETTE_IDS.map(renderPaletteCard)}
-                    </div>
-                  </div>
-                )}
-              </div>
+              </>
             )}
 
             {stepError && (
               <p className="text-xs text-rose-500 font-medium">{stepError}</p>
             )}
+            </div>
           </div>
 
           <div
@@ -933,7 +870,7 @@ export const TrackerModal: React.FC<TrackerModalProps> = ({
           }}
         >
           <div
-            className="surface-card ui-modal w-full max-w-lg h-[460px] max-h-[82vh] flex flex-col overflow-hidden animate-modal-in"
+            className="surface-card ui-modal w-full max-w-2xl h-[500px] max-h-[84vh] flex flex-col overflow-hidden animate-modal-in"
             onClick={(e) => e.stopPropagation()}
           >
             <div

@@ -46,7 +46,10 @@ export const StatsCards: React.FC<StatsCardsProps> = ({ tracker, stats, year }) 
         tracker.mode === 'count'
           ? `${stats.averagePerActiveDay}`
           : `${stats.yearCompletionRate}%`,
-      suffix: tracker.mode === 'count' ? unitLabel : `${stats.yearActiveDays} ${periodUnit}`,
+      suffix:
+        tracker.mode === 'count'
+          ? unitLabel
+          : `${stats.yearActiveDays}/${stats.elapsedScheduledDays} ${periodUnit}`,
       icon: TrendingUp
     }
   ];

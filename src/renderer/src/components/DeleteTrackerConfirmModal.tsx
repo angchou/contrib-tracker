@@ -38,7 +38,7 @@ export const DeleteTrackerConfirmModal: React.FC<DeleteTrackerConfirmModalProps>
       onClick={onCancel}
     >
       <div
-        className="surface-card ui-modal w-full max-w-md space-y-4 animate-modal-in border-rose-500/35"
+        className="surface-card ui-modal w-full max-w-lg space-y-4 animate-modal-in border-rose-500/35"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">

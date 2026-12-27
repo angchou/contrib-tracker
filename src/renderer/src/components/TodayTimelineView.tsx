@@ -11,6 +11,7 @@ import {
   Copy,
   Pencil,
   Plus,
+  RotateCcw,
   Sparkles,
   Star,
   Trash2
@@ -20,6 +21,7 @@ import {
   addDays,
   formatLocalDate,
   getTodayString,
+  indexDayTasksByDate,
   isTrackerActiveOnDate,
   isTrackerDueOnDate,
   parseLocalDate,
@@ -27,6 +29,10 @@ import {
 } from '../../../shared/aggregations';
 import { getHolidaysOnDate, isDateInBreak } from '../../../shared/holidays';
 import { PALETTES } from '../../../shared/palettes';
+import {
+  layoutOverlappingEvents,
+  type PositionedEvent
+} from '../../../shared/scheduleLayout';
 import { entryKey } from '../../../shared/types';
 import type { AppData, DayTask, Tracker } from '../../../shared/types';
 import { DatePicker } from './ui/DatePicker';
@@ -99,56 +105,6 @@ function getTaskBounds(task: DayTask): { startMin: number; endMin: number } {
   return { startMin, endMin };
 }
 
-interface PositionedEvent {
-  task: DayTask;
-  startMin: number;
-  endMin: number;
-  col: number;
-  totalCols: number;
-}
-
-function layoutOverlappingEvents(
-  items: Array<{ task: DayTask; startMin: number; endMin: number }>
-): PositionedEvent[] {
-  const sorted = [...items].sort(
-    (a, b) => a.startMin - b.startMin || b.endMin - a.endMin
-  );
-
-  const positioned: PositionedEvent[] = [];
-  let cluster: Array<{
-    task: DayTask;
-    startMin: number;
-    endMin: number;
-    col: number;
-  }> = [];
-  let clusterEnd = -1;
-
-  const flushCluster = () => {
-    if (cluster.length === 0) return;
-    const totalCols = Math.max(...cluster.map((c) => c.col)) + 1;
-    for (const item of cluster) {
-      positioned.push({ ...item, totalCols });
-    }
-    cluster = [];
-    clusterEnd = -1;
-  };
-
-  for (const item of sorted) {
-    if (cluster.length > 0 && item.startMin >= clusterEnd) {
-      flushCluster();
-    }
-    const usedCols = new Set(
-      cluster.filter((c) => c.endMin > item.startMin).map((c) => c.col)
-    );
-    let col = 0;
-    while (usedCols.has(col)) col++;
-    cluster.push({ ...item, col });
-    clusterEnd = Math.max(clusterEnd, item.endMin);
-  }
-  flushCluster();
-  return positioned;
-}
-
 type EventDragState = {
   kind: 'move' | 'resize-top' | 'resize-bottom';
   task: DayTask;
@@ -209,13 +165,22 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
   const openTaskContextMenu = (e: React.MouseEvent, task: DayTask) => {
     e.preventDefault();
     e.stopPropagation();
-    const menuW = 210;
-    const menuH = 240;
+    const menuW = 240;
+    const menuH = 260;
     const margin = 8;
     const x = Math.min(Math.max(margin, e.clientX), window.innerWidth - menuW - margin);
     const y = Math.min(Math.max(margin, e.clientY), window.innerHeight - menuH - margin);
     setContextMenu({ task, x, y });
   };
+  const [hoveredNoteTip, setHoveredNoteTip] = useState<{
+    title: string;
+    timeLabel: string;
+    note: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [weekSlideDir, setWeekSlideDir] = useState<'left' | 'right' | null>(null);
+  const prevWeekKeyRef = useRef<string>('');
   const today = getTodayString();
   const [nowMinutes, setNowMinutes] = useState<number>(() => {
     const d = new Date();
@@ -224,7 +189,10 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
 
   const weekGridRef = useRef<HTMLDivElement | null>(null);
   const scheduleContainerRef = useRef<HTMLDivElement | null>(null);
-  const [snapIndex, setSnapIndex] = useState<number>(DEFAULT_SNAP_INDEX);
+  const [drumStep, setDrumStep] = useState<number>(DEFAULT_SNAP_INDEX);
+  const snapIndex =
+    ((drumStep % SNAP_OPTIONS.length) + SNAP_OPTIONS.length) %
+    SNAP_OPTIONS.length;
   const [snapHudVisible, setSnapHudVisible] = useState(false);
   const [snapHudPos, setSnapHudPos] = useState<{ x: number; y: number }>({
     x: 0,
@@ -235,19 +203,34 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
   const snapMinutesRef = useRef<number>(snapMinutes);
   snapMinutesRef.current = snapMinutes;
   const isVi = data.settings.language === 'vi';
-  const [activeHighlight, setActiveHighlight] = useState<string | null>(null);
-  const [settledHighlight, setSettledHighlight] = useState<string | null>(null);
+  const [highlightTarget, setHighlightTarget] = useState<{
+    date: string;
+    phase: 'peak' | 'fading' | 'settled';
+  } | null>(null);
 
   useEffect(() => {
     if (!highlightedDate) return;
-    setActiveHighlight(highlightedDate);
-    setSettledHighlight(null);
-    const id = window.setTimeout(() => {
-      setActiveHighlight(null);
-      setSettledHighlight(highlightedDate);
-      onClearHighlight?.();
-    }, 2250);
-    return () => window.clearTimeout(id);
+    setHighlightTarget({ date: highlightedDate, phase: 'peak' });
+    let fadeTimer = 0;
+    let settleTimer = 0;
+    const raf1 = window.requestAnimationFrame(() => {
+      fadeTimer = window.setTimeout(() => {
+        setHighlightTarget((cur) =>
+          cur && cur.date === highlightedDate ? { ...cur, phase: 'fading' } : cur
+        );
+      }, 320);
+      settleTimer = window.setTimeout(() => {
+        setHighlightTarget((cur) =>
+          cur && cur.date === highlightedDate ? { ...cur, phase: 'settled' } : cur
+        );
+        onClearHighlight?.();
+      }, 1950);
+    });
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.clearTimeout(fadeTimer);
+      window.clearTimeout(settleTimer);
+    };
   }, [highlightedDate]);
 
   const snapTo30 = (totalMin: number, mode: 'floor' | 'round' = 'floor') =>
@@ -259,15 +242,14 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
     const handleWheel = (e: WheelEvent) => {
       if (!e.ctrlKey && !e.metaKey) return;
       e.preventDefault();
+      // Infinite vertical circular drum step (wraps 60m <-> 5m smoothly without rewinding)
       const dir = e.deltaY < 0 ? 1 : -1;
-      setSnapIndex((prev) =>
-        Math.max(0, Math.min(SNAP_OPTIONS.length - 1, prev + dir))
-      );
-      const hudW = 190;
-      const hudH = 88;
+      setDrumStep((prev) => prev + dir);
+      const hudW = 72;
+      const hudH = 116;
       setSnapHudPos({
-        x: Math.min(window.innerWidth - hudW - 12, Math.max(12, e.clientX + 16)),
-        y: Math.min(window.innerHeight - hudH - 12, Math.max(12, e.clientY + 16))
+        x: Math.min(window.innerWidth - hudW - 12, Math.max(12, e.clientX + 18)),
+        y: Math.min(window.innerHeight - hudH - 12, Math.max(12, e.clientY + 12))
       });
       setSnapHudVisible(true);
       if (snapHudTimerRef.current) {
@@ -492,12 +474,23 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
     };
   }, [dragSelection, snapMinutes]);
 
-  const weekSet = useMemo(() => new Set(weekDays), [weekDays]);
+  const dayTasksInWeek = useMemo(() => {
+    const byDate = indexDayTasksByDate(data.dayTasks ?? []);
+    const out: DayTask[] = [];
+    for (const d of weekDays) {
+      const list = byDate.get(d);
+      if (list) out.push(...list);
+    }
+    return out;
+  }, [data.dayTasks, weekDays]);
 
-  const dayTasksInWeek = useMemo(
-    () => (data.dayTasks ?? []).filter((dt) => weekSet.has(dt.date)),
-    [data.dayTasks, weekSet]
-  );
+  const weekKey = weekDays[0] ?? selectedDate;
+  useEffect(() => {
+    if (prevWeekKeyRef.current && prevWeekKeyRef.current !== weekKey) {
+      setWeekSlideDir(weekKey > prevWeekKeyRef.current ? 'right' : 'left');
+    }
+    prevWeekKeyRef.current = weekKey;
+  }, [weekKey]);
 
   const allDayByDate = useMemo(() => {
     const map = new Map<string, DayTask[]>();
@@ -530,10 +523,11 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
           items.push({ task, startMin, endMin });
         }
       }
-      map.set(d, layoutOverlappingEvents(items));
+      const tetrisEnabled = data.settings.tetrisOverlapLayout !== false;
+      map.set(d, layoutOverlappingEvents(items, tetrisEnabled));
     }
     return map;
-  }, [dayTasksInWeek, weekDays, eventDrag]);
+  }, [dayTasksInWeek, weekDays, eventDrag, data.settings.tetrisOverlapLayout]);
 
   const breaksByDate = useMemo(() => {
     const map = new Map<string, typeof data.breaks>();
@@ -597,7 +591,7 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
     { returnObjects: true }
   ) as string[];
 
-  const isCurrentWeek = weekSet.has(today);
+  const isCurrentWeek = weekDays.includes(today);
   const formatHour = (h: number) => `${String(h).padStart(2, '0')}:00`;
 
   const validateDropTracker = (tracker: Tracker, targetDate: string): boolean => {
@@ -783,7 +777,16 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
           }}
         >
           <div className="w-16 shrink-0" />
-          <div className="flex-1 grid grid-cols-7">
+          <div
+            key={`hdr-${weekKey}`}
+            className={`flex-1 grid grid-cols-7 ${
+              weekSlideDir === 'right'
+                ? 'animate-slide-in-right'
+                : weekSlideDir === 'left'
+                ? 'animate-slide-in-left'
+                : ''
+            }`}
+          >
             {weekDays.map((dateStr, idx) => {
               const isToday = dateStr === today;
               const isSelected = dateStr === selectedDate;
@@ -799,14 +802,38 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
                     backgroundColor: isToday ? 'var(--accent-soft)' : undefined
                   }}
                 >
-                  {activeHighlight === dateStr && (
+                  {highlightTarget && highlightTarget.date === dateStr && (
                     <div
-                      key={`hl-hdr-${dateStr}`}
-                      className="pointer-events-none absolute inset-0 z-20 animate-target-fade border-b-0"
+                      className="pointer-events-none absolute inset-0 z-20"
+                      style={{
+                        borderTop:
+                          highlightTarget.phase === 'peak'
+                            ? '2px solid var(--accent)'
+                            : '1.5px dashed var(--accent)',
+                        borderLeft:
+                          highlightTarget.phase === 'peak'
+                            ? '2px solid var(--accent)'
+                            : '1.5px dashed var(--accent)',
+                        borderRight:
+                          highlightTarget.phase === 'peak'
+                            ? '2px solid var(--accent)'
+                            : '1.5px dashed var(--accent)',
+                        borderBottom: 'none',
+                        backgroundColor:
+                          highlightTarget.phase === 'peak'
+                            ? 'var(--accent-soft)'
+                            : 'transparent',
+                        boxShadow:
+                          highlightTarget.phase === 'peak'
+                            ? 'inset 0 0 14px var(--accent-glow)'
+                            : 'none',
+                        opacity: highlightTarget.phase === 'peak' ? 1 : 0.8,
+                        transition:
+                          highlightTarget.phase === 'fading'
+                            ? 'background-color 1500ms ease-out, box-shadow 1500ms ease-out, opacity 1500ms ease-out'
+                            : 'none'
+                      }}
                     />
-                  )}
-                  {activeHighlight !== dateStr && settledHighlight === dateStr && (
-                    <div className="pointer-events-none absolute inset-0 z-20 target-column-settled border-b-0" />
                   )}
                   <span
                     className="ui-meta font-semibold uppercase tracking-wider"
@@ -1116,15 +1143,39 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
                       </div>
                     )}
 
-                  {/* Target highlight overlay when jumping from Overall Calendar (Shift + Click) */}
-                  {activeHighlight === dateStr && (
+                  {/* Target highlight overlay when jumping from Overall Calendar (Shift + Click) — Windows-safe */}
+                  {highlightTarget && highlightTarget.date === dateStr && (
                     <div
-                      key={`hl-col-${dateStr}`}
-                      className="pointer-events-none absolute inset-0 z-40 animate-target-fade border-t-0"
+                      className="pointer-events-none absolute inset-0 z-40"
+                      style={{
+                        borderTop: 'none',
+                        borderLeft:
+                          highlightTarget.phase === 'peak'
+                            ? '2px solid var(--accent)'
+                            : '1.5px dashed var(--accent)',
+                        borderRight:
+                          highlightTarget.phase === 'peak'
+                            ? '2px solid var(--accent)'
+                            : '1.5px dashed var(--accent)',
+                        borderBottom:
+                          highlightTarget.phase === 'peak'
+                            ? '2px solid var(--accent)'
+                            : '1.5px dashed var(--accent)',
+                        backgroundColor:
+                          highlightTarget.phase === 'peak'
+                            ? 'var(--accent-soft)'
+                            : 'transparent',
+                        boxShadow:
+                          highlightTarget.phase === 'peak'
+                            ? 'inset 0 0 18px var(--accent-glow)'
+                            : 'none',
+                        opacity: highlightTarget.phase === 'peak' ? 1 : 0.8,
+                        transition:
+                          highlightTarget.phase === 'fading'
+                            ? 'background-color 1500ms ease-out, box-shadow 1500ms ease-out, opacity 1500ms ease-out'
+                            : 'none'
+                      }}
                     />
-                  )}
-                  {activeHighlight !== dateStr && settledHighlight === dateStr && (
-                    <div className="pointer-events-none absolute inset-0 z-20 target-column-settled border-t-0" />
                   )}
 
                   {/* Tracker Drop Preview */}
@@ -1183,15 +1234,27 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
                     </div>
                   )}
 
-                  {/* Timed Events */}
-                  {events.map(({ task, startMin, endMin, col, totalCols }) => {
+                  {/* Timed Events (Interlocking Tetris blocks when overlapping) */}
+                  {events.map((ev) => {
+                    const {
+                      task,
+                      startMin,
+                      endMin,
+                      totalCols,
+                      bboxLeftPct,
+                      bboxWidthPct,
+                      isTetris,
+                      slices,
+                      polygonCss,
+                      labelBox,
+                      topHandle,
+                      bottomHandle
+                    } = ev;
                     const topPct = (startMin / TOTAL_MINUTES) * 100;
                     const heightPct = Math.max(
                       3.2,
                       ((endMin - startMin) / TOTAL_MINUTES) * 100
                     );
-                    const widthPct = 100 / totalCols;
-                    const leftPct = col * widthPct;
                     const swatch = (PALETTES[task.palette] ?? PALETTES.sage)
                       .swatch;
                     const isBeingDragged = eventDrag?.task.id === task.id;
@@ -1207,67 +1270,22 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
                       endMin >= TOTAL_MINUTES ? TOTAL_MINUTES - 1 : endMin
                     )}`;
 
-                    return (
-                      <div
-                        key={task.id}
-                        onContextMenu={(e) => openTaskContextMenu(e, task)}
-                        onMouseDown={(e) => {
-                          if (e.button !== 0) return;
-                          e.stopPropagation();
-                          const pointerMin = clientYToMinutes(e.clientY);
-                          setEventDrag({
-                            kind: 'move',
-                            task,
-                            initialDate: task.date,
-                            currentDate: task.date,
-                            initialStartMin: startMin,
-                            initialEndMin: endMin,
-                            grabOffsetMin: Math.max(0, pointerMin - startMin),
-                            currentStartMin: startMin,
-                            currentEndMin: endMin,
-                            moved: false
-                          });
-                        }}
-                        title={`${task.title} (${timeLabel})`}
-                        className={`group absolute rounded-md px-1.5 py-0.5 border-l-[3px] transition-shadow overflow-hidden flex items-start justify-between gap-1 cursor-grab active:cursor-grabbing ${
-                          isBeingDragged
-                            ? 'z-30 shadow-lg ring-1 ring-[var(--accent)]'
-                            : 'z-10 hover:brightness-95'
-                        }`}
-                        style={{
-                          top: `${topPct}%`,
-                          height: `${heightPct}%`,
-                          minHeight: '20px',
-                          left: `calc(${leftPct}% + 2px)`,
-                          width: `calc(${widthPct}% - 4px)`,
-                          backgroundColor: isDone
-                            ? `${swatch}1d`
-                            : `${swatch}33`,
-                          borderLeftColor: swatch,
-                          opacity: isDone ? 0.68 : 1
-                        }}
-                      >
-                        {/* Top Resize Handle */}
-                        <div
-                          onMouseDown={(e) => {
-                            if (e.button !== 0) return;
-                            e.stopPropagation();
-                            setEventDrag({
-                              kind: 'resize-top',
-                              task,
-                              initialDate: task.date,
-                              currentDate: task.date,
-                              initialStartMin: startMin,
-                              initialEndMin: endMin,
-                              grabOffsetMin: 0,
-                              currentStartMin: startMin,
-                              currentEndMin: endMin,
-                              moved: false
-                            });
-                          }}
-                          className="absolute inset-x-0 top-0 h-1.5 cursor-ns-resize hover:bg-black/15 dark:hover:bg-white/20"
-                        />
+                    const durationMin = endMin - startMin;
+                    const labelDurationMin = isTetris
+                      ? (labelBox.heightPct / 100) * durationMin
+                      : durationMin;
+                    const labelIsFullWidth = isTetris
+                      ? (labelBox.widthPct / 100) * bboxWidthPct >= 95
+                      : totalCols === 1;
+                    const showInlineNote = Boolean(
+                      task.note &&
+                        (labelDurationMin >= 90 ||
+                          (labelDurationMin >= 60 && labelIsFullWidth))
+                    );
+                    const needsHoverNote = Boolean(task.note && !showInlineNote);
 
+                    const eventContent = (
+                      <>
                         <div className="min-w-0 flex-1 pointer-events-none leading-tight">
                           <div className="flex items-center gap-1 min-w-0">
                             {task.trackerId ? (
@@ -1290,12 +1308,27 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
                               {task.title}
                             </span>
                           </div>
-                          {endMin - startMin >= 60 && (
+                          {labelDurationMin >= 45 && (
                             <div
                               className="ui-micro tabular-num truncate"
                               style={{ color: 'var(--text-secondary)' }}
                             >
                               {timeLabel}
+                            </div>
+                          )}
+                          {showInlineNote && task.note && (
+                            <div
+                              className={`ui-micro italic mt-0.5 ${
+                                labelDurationMin >= 110
+                                  ? 'line-clamp-2'
+                                  : 'truncate'
+                              }`}
+                              style={{
+                                color: 'var(--text-secondary)',
+                                opacity: 0.88
+                              }}
+                            >
+                              {task.note}
                             </div>
                           )}
                         </div>
@@ -1309,7 +1342,9 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
                           }}
                           className="relative z-20 w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0 transition-transform hover:scale-110"
                           style={{
-                            backgroundColor: isDone ? swatch : 'var(--bg-surface)',
+                            backgroundColor: isDone
+                              ? swatch
+                              : 'var(--bg-surface)',
                             borderColor: swatch,
                             color: isDone ? '#ffffff' : 'transparent'
                           }}
@@ -1317,6 +1352,157 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
                         >
                           <Check className="w-2 h-2" />
                         </button>
+                      </>
+                    );
+
+                    return (
+                      <div
+                        key={task.id}
+                        onContextMenu={(e) => openTaskContextMenu(e, task)}
+                        onMouseEnter={(e) => {
+                          if (!needsHoverNote || !task.note) return;
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          setHoveredNoteTip({
+                            title: task.title,
+                            timeLabel,
+                            note: task.note,
+                            x: Math.min(
+                              window.innerWidth - 130,
+                              Math.max(130, rect.left + rect.width / 2)
+                            ),
+                            y: rect.top
+                          });
+                        }}
+                        onMouseLeave={() => {
+                          if (hoveredNoteTip) setHoveredNoteTip(null);
+                        }}
+                        onMouseDown={(e) => {
+                          if (e.button !== 0) return;
+                          e.stopPropagation();
+                          const pointerMin = clientYToMinutes(e.clientY);
+                          setEventDrag({
+                            kind: 'move',
+                            task,
+                            initialDate: task.date,
+                            currentDate: task.date,
+                            initialStartMin: startMin,
+                            initialEndMin: endMin,
+                            grabOffsetMin: Math.max(0, pointerMin - startMin),
+                            currentStartMin: startMin,
+                            currentEndMin: endMin,
+                            moved: false
+                          });
+                        }}
+                        title={`${task.title} (${timeLabel})`}
+                        className={`group absolute transition-shadow overflow-hidden cursor-grab active:cursor-grabbing ${
+                          isTetris
+                            ? ''
+                            : 'rounded-md px-1.5 py-0.5 border-l-[3px] flex items-start justify-between gap-1'
+                        } ${
+                          isBeingDragged
+                            ? 'z-30 shadow-lg ring-1 ring-[var(--accent)]'
+                            : 'z-10 hover:brightness-95'
+                        }`}
+                        style={{
+                          top: `${topPct}%`,
+                          height: `${heightPct}%`,
+                          minHeight: '20px',
+                          left: `calc(${bboxLeftPct}% + 2px)`,
+                          width: `calc(${bboxWidthPct}% - 4px)`,
+                          ...(isTetris
+                            ? {
+                                clipPath: polygonCss,
+                                WebkitClipPath: polygonCss,
+                                opacity: isDone ? 0.68 : 1
+                              }
+                            : {
+                                backgroundColor: isDone
+                                  ? `${swatch}1d`
+                                  : `${swatch}33`,
+                                borderLeftColor: swatch,
+                                opacity: isDone ? 0.68 : 1
+                              })
+                        }}
+                      >
+                        {/* Tetris Rounded Slices (true 6px border-radius on every outer corner, zero stretching) */}
+                        {isTetris && (
+                          <div className="absolute inset-0 pointer-events-none">
+                            {slices.map((s, sIdx) => {
+                              const prev = slices[sIdx - 1];
+                              const next = slices[sIdx + 1];
+                              const r = '6px';
+                              const tl = !prev || s.relLeftPct < prev.relLeftPct ? r : '0px';
+                              const tr = !prev || s.relRightPct > prev.relRightPct ? r : '0px';
+                              const bl = !next || s.relLeftPct < next.relLeftPct ? r : '0px';
+                              const br = !next || s.relRightPct > next.relRightPct ? r : '0px';
+                              const insetLeft = s.leftCol > 0 ? 1 : 0;
+                              const insetRight = s.rightCol < totalCols ? 1 : 0;
+
+                              return (
+                                <div
+                                  key={sIdx}
+                                  className="absolute"
+                                  style={{
+                                    left: insetLeft
+                                      ? `calc(${s.relLeftPct}% + ${insetLeft}px)`
+                                      : `${s.relLeftPct}%`,
+                                    right: insetRight
+                                      ? `calc(${100 - s.relRightPct}% + ${insetRight}px)`
+                                      : `${100 - s.relRightPct}%`,
+                                    top: `${s.relTopPct}%`,
+                                    bottom: `${100 - s.relBottomPct}%`,
+                                    backgroundColor: isDone
+                                      ? `${swatch}1d`
+                                      : `${swatch}33`,
+                                    borderLeft: `3px solid ${swatch}`,
+                                    borderRadius: `${tl} ${tr} ${br} ${bl}`
+                                  }}
+                                />
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {/* Top Resize Handle */}
+                        <div
+                          onMouseDown={(e) => {
+                            if (e.button !== 0) return;
+                            e.stopPropagation();
+                            setEventDrag({
+                              kind: 'resize-top',
+                              task,
+                              initialDate: task.date,
+                              currentDate: task.date,
+                              initialStartMin: startMin,
+                              initialEndMin: endMin,
+                              grabOffsetMin: 0,
+                              currentStartMin: startMin,
+                              currentEndMin: endMin,
+                              moved: false
+                            });
+                          }}
+                          className="absolute top-0 h-1.5 z-20 cursor-ns-resize hover:bg-black/15 dark:hover:bg-white/20"
+                          style={{
+                            left: `${topHandle.leftPct}%`,
+                            width: `${topHandle.widthPct}%`
+                          }}
+                        />
+
+                        {isTetris ? (
+                          <div
+                            className="absolute z-10 flex items-start justify-between gap-1 overflow-hidden pl-2 pr-1.5 py-0.5"
+                            style={{
+                              left: `${labelBox.leftPct}%`,
+                              width: `${labelBox.widthPct}%`,
+                              top: `${labelBox.topPct}%`,
+                              height: `${labelBox.heightPct}%`
+                            }}
+                          >
+                            {eventContent}
+                          </div>
+                        ) : (
+                          eventContent
+                        )}
 
                         {/* Bottom Resize Handle */}
                         <div
@@ -1336,7 +1522,11 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
                               moved: false
                             });
                           }}
-                          className="absolute inset-x-0 bottom-0 h-1.5 cursor-ns-resize hover:bg-black/15 dark:hover:bg-white/20"
+                          className="absolute bottom-0 h-1.5 z-20 cursor-ns-resize hover:bg-black/15 dark:hover:bg-white/20"
+                          style={{
+                            left: `${bottomHandle.leftPct}%`,
+                            width: `${bottomHandle.widthPct}%`
+                          }}
                         />
                       </div>
                     );
@@ -1348,115 +1538,128 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
         </div>
       </div>
 
-      {/* Smooth Rotating Snap-Unit Dial HUD (follows bottom-right of cursor) */}
+      {/* 3D Vertical Rotating Drum HUD for Ctrl + Scroll (transparent front-facing cylinder) */}
       <div
-        className={`pointer-events-none fixed z-50 transition-opacity duration-200 ease-out ${
+        className={`pointer-events-none fixed z-50 transition-all duration-200 ease-out ${
           snapHudVisible
             ? 'opacity-100 scale-100'
             : 'opacity-0 scale-90'
         }`}
         style={{
           left: snapHudPos.x,
-          top: snapHudPos.y,
-          transitionProperty: 'opacity, transform, left, top',
-          transitionDuration: '180ms'
+          top: snapHudPos.y
         }}
       >
         <div
-          className="surface-card rounded-2xl px-4 py-3 flex items-center gap-3.5 shadow-2xl"
+          className="relative w-[72px] h-[116px] overflow-hidden flex items-center justify-center"
           style={{
-            borderColor: 'var(--accent-border)',
-            backdropFilter: 'blur(12px)'
+            perspective: '220px',
+            maskImage:
+              'linear-gradient(to bottom, transparent 0%, black 18%, black 82%, transparent 100%)',
+            WebkitMaskImage:
+              'linear-gradient(to bottom, transparent 0%, black 18%, black 82%, transparent 100%)'
           }}
         >
-          {/* Rotating radial dial */}
-          <div className="relative w-14 h-14 shrink-0 flex items-center justify-center">
-            <svg
-              viewBox="0 0 64 64"
-              className="w-14 h-14 transition-transform duration-300 ease-out"
-              style={{
-                transform: `rotate(${(snapIndex / (SNAP_OPTIONS.length - 1)) * 240 - 120}deg)`
-              }}
-            >
-              <circle
-                cx="32"
-                cy="32"
-                r="26"
-                fill="none"
-                stroke="var(--border-strong)"
-                strokeWidth="2.5"
-                strokeDasharray="3 5"
-              />
-              <circle
-                cx="32"
-                cy="32"
-                r="19"
-                fill="var(--accent-soft)"
-                stroke="var(--accent)"
-                strokeWidth="1.5"
-              />
-              <line
-                x1="32"
-                y1="32"
-                x2="32"
-                y2="11"
-                stroke="var(--accent)"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-              />
-              <circle cx="32" cy="32" r="3.5" fill="var(--accent)" />
-            </svg>
-          </div>
-
-          {/* Rolling vertical wheel strip */}
-          <div className="flex flex-col min-w-[78px]">
-            <span
-              className="ui-micro uppercase tracking-wider font-semibold"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              Ctrl + Wheel
-            </span>
-            <div className="relative h-7 overflow-hidden">
+          {/* 14-face 3D Rotating Drum (2x SNAP_OPTIONS so ±3 units stay in front hemisphere with infinite wrap) */}
+          {(() => {
+            const faceCount = SNAP_OPTIONS.length * 2;
+            const stepDeg = 360 / faceCount;
+            const activeFace = ((drumStep % faceCount) + faceCount) % faceCount;
+            return (
               <div
-                className="transition-transform duration-200 ease-out"
+                className="relative w-full h-6 transition-transform duration-200"
                 style={{
-                  transform: `translateY(${-snapIndex * 28}px)`
+                  transformStyle: 'preserve-3d',
+                  transform: `rotateX(${drumStep * stepDeg}deg)`,
+                  transitionTimingFunction: 'var(--ease-smooth)'
                 }}
               >
-                {SNAP_OPTIONS.map((opt) => (
-                  <div
-                    key={opt}
-                    className="h-7 flex items-center font-display font-bold text-lg tabular-num leading-none"
-                    style={{
-                      color:
-                        opt === snapMinutes
-                          ? 'var(--accent)'
-                          : 'var(--text-muted)'
-                    }}
-                  >
-                    {formatSnapUnit(opt, isVi)}
-                  </div>
-                ))}
+                {Array.from({ length: faceCount }, (_, faceIdx) => {
+                  const opt = SNAP_OPTIONS[faceIdx % SNAP_OPTIONS.length];
+                  const faceAngle = -faceIdx * stepDeg;
+                  const rawDist = Math.abs(faceIdx - activeFace);
+                  const circDist = Math.min(rawDist, faceCount - rawDist);
+                  const faceOpacity =
+                    circDist === 0
+                      ? 1
+                      : circDist === 1
+                      ? 0.62
+                      : circDist === 2
+                      ? 0.32
+                      : circDist === 3
+                      ? 0.14
+                      : 0;
+                  const faceScale =
+                    circDist === 0
+                      ? 1.06
+                      : circDist === 1
+                      ? 0.82
+                      : circDist === 2
+                      ? 0.64
+                      : 0.5;
+
+                  return (
+                    <div
+                      key={faceIdx}
+                      className="absolute inset-0 flex items-center justify-center font-display font-bold tabular-num select-none"
+                      style={{
+                        transform: `rotateX(${faceAngle}deg) translateZ(56px) scale(${faceScale})`,
+                        backfaceVisibility: 'hidden',
+                        WebkitBackfaceVisibility: 'hidden',
+                        opacity: faceOpacity,
+                        fontSize: '0.875rem',
+                        color:
+                          circDist === 0
+                            ? 'var(--accent)'
+                            : 'var(--text-primary)',
+                        textShadow:
+                          circDist === 0
+                            ? '0 2px 10px rgba(0,0,0,0.35)'
+                            : '0 1px 6px rgba(0,0,0,0.25)',
+                        transition:
+                          'opacity 180ms ease, color 180ms ease'
+                      }}
+                    >
+                      {formatSnapUnit(opt, isVi)}
+                    </div>
+                  );
+                })}
               </div>
-            </div>
-            <div className="flex items-center gap-1 mt-1">
-              {SNAP_OPTIONS.map((opt, idx) => (
-                <span
-                  key={opt}
-                  className="h-1 rounded-full transition-all duration-200"
-                  style={{
-                    width: idx === snapIndex ? '14px' : '5px',
-                    backgroundColor:
-                      idx === snapIndex
-                        ? 'var(--accent)'
-                        : 'var(--border-strong)'
-                  }}
-                />
-              ))}
-            </div>
-          </div>
+            );
+          })()}
         </div>
       </div>
+
+      {/* Hover note tooltip for compact scheduled task blocks */}
+      {hoveredNoteTip &&
+        createPortal(
+          <div
+            className="fixed z-[125] pointer-events-none w-64 p-2.5 rounded-xl surface-card shadow-xl animate-popover-in space-y-1"
+            style={{
+              left: hoveredNoteTip.x,
+              top: Math.max(12, hoveredNoteTip.y - 8),
+              transform: 'translate(-50%, -100%)',
+              border: 'var(--border-w) solid var(--border-strong)'
+            }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="ui-label font-bold truncate">{hoveredNoteTip.title}</span>
+              <span
+                className="ui-micro tabular-num shrink-0"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                {hoveredNoteTip.timeLabel}
+              </span>
+            </div>
+            <p
+              className="ui-meta whitespace-pre-wrap break-words"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              {hoveredNoteTip.note}
+            </p>
+          </div>,
+          document.body
+        )}
 
       {/* Right-click context menu for Day Tasks & Tracker Time */}
       {contextMenu &&
@@ -1473,7 +1676,7 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
               ref={contextMenuRef}
               onClick={(e) => e.stopPropagation()}
               onContextMenu={(e) => e.preventDefault()}
-              className="fixed z-[130] w-[210px] surface-card rounded-xl p-1.5 shadow-2xl animate-popover-in space-y-0.5"
+              className="fixed z-[130] w-[240px] surface-card rounded-xl p-1.5 shadow-2xl animate-popover-in space-y-0.5"
               style={{
                 top: contextMenu.y,
                 left: contextMenu.x,
@@ -1551,6 +1754,8 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
                     setContextMenu(null);
                     await onUpdateDayTask({
                       ...task,
+                      previousStartTime: task.startTime,
+                      previousEndTime: task.endTime,
                       allDay: true,
                       startTime: undefined,
                       endTime: undefined
@@ -1560,6 +1765,33 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
                 >
                   <Copy className="w-3.5 h-3.5" style={{ color: 'var(--text-muted)' }} />
                   <span>{t('schedule.moveToAllDay')}</span>
+                </button>
+              )}
+
+              {task.allDay && task.previousStartTime && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setContextMenu(null);
+                    await onUpdateDayTask({
+                      ...task,
+                      allDay: false,
+                      startTime: task.previousStartTime,
+                      endTime: task.previousEndTime,
+                      previousStartTime: undefined,
+                      previousEndTime: undefined
+                    });
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg ui-label font-medium hover:bg-[var(--bg-hover)] text-left transition-colors"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                  <span className="truncate">
+                    {t('schedule.restorePreviousTime', {
+                      time: task.previousEndTime
+                        ? `${task.previousStartTime}–${task.previousEndTime}`
+                        : task.previousStartTime
+                    })}
+                  </span>
                 </button>
               )}
 

@@ -82,10 +82,18 @@ export const WeekView: React.FC<WeekViewProps> = ({
                   color: wk.level >= 3 ? '#ffffff' : 'var(--text-primary)',
                   boxShadow: selected ? '0 0 0 2px var(--accent)' : undefined
                 }}
-                title={`${t('tracker.weekLabel', { num: wk.weekNumber })} (${wk.startDate} → ${wk.endDate}): ${wk.total} ${unitLabel}${wk.percent !== null ? ` (${wk.percent}%)` : ''}`}
+                title={`${t('tracker.weekLabel', { num: wk.weekNumber })} (${wk.startDate} → ${wk.endDate}): ${
+                  tracker.mode === 'boolean' && wk.scheduledDays > 0
+                    ? `${wk.activeDays}/${wk.scheduledDays} ${unitLabel}`
+                    : `${wk.total} ${unitLabel}`
+                }${wk.percent !== null ? ` (${wk.percent}%)` : ''}`}
               >
                 <span className="font-bold">W{wk.weekNumber}</span>
-                <span className="ui-meta opacity-85">{wk.total}</span>
+                <span className="ui-meta opacity-85">
+                  {tracker.mode === 'boolean' && wk.scheduledDays > 0
+                    ? `${wk.activeDays}/${wk.scheduledDays}`
+                    : wk.total}
+                </span>
               </button>
             );
           })}

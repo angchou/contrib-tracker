@@ -16,6 +16,15 @@ export type PaletteId =
   | 'amber'
   | 'coral'
   | 'slate'
+  | 'emerald'
+  | 'cyan'
+  | 'cobalt'
+  | 'electric'
+  | 'violet'
+  | 'magenta'
+  | 'crimson'
+  | 'gold'
+  | 'lime'
   | 'green'
   | 'blue'
   | 'purple'
@@ -410,6 +419,8 @@ export interface DayTask {
   note?: string;
   startTime?: string; // 'HH:mm'
   endTime?: string; // 'HH:mm'
+  previousStartTime?: string; // Saved when moved to All Day so user can restore
+  previousEndTime?: string;   // Saved when moved to All Day so user can restore
   allDay: boolean;
   completed: boolean;
   palette: PaletteId;
@@ -433,6 +444,7 @@ export interface AppSettings {
   storageMode: StorageMode;
   onboardingCompleted: boolean;
   reduceMotion?: boolean;
+  tetrisOverlapLayout?: boolean;
   reminder: ReminderSettings;
   ai: AiSettings;
   shortcuts?: Record<string, string>;

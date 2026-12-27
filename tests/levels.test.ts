@@ -4,6 +4,11 @@ import {
   getCombinedDayLevel,
   getContributionLevel
 } from '../src/shared/levels';
+import {
+  PALETTES,
+  PALETTE_IDS,
+  VIBRANT_PALETTE_IDS
+} from '../src/shared/palettes';
 
 describe('getContributionLevel', () => {
   const thresholds = { l1: 1, l2: 3, l3: 5, l4: 8 };
@@ -50,5 +55,19 @@ describe('getAggregatedLevel & getCombinedDayLevel', () => {
     expect(getCombinedDayLevel(2, 4)).toBe(2);
     expect(getCombinedDayLevel(3, 4)).toBe(3);
     expect(getCombinedDayLevel(4, 4)).toBe(4);
+  });
+});
+
+describe('palettes', () => {
+  it('registers all 25 palettes including 9 vibrant palettes with 5 shades each', () => {
+    expect(PALETTE_IDS).toHaveLength(25);
+    expect(VIBRANT_PALETTE_IDS).toHaveLength(9);
+    for (const pid of PALETTE_IDS) {
+      const spec = PALETTES[pid];
+      expect(spec).toBeDefined();
+      expect(spec.light).toHaveLength(5);
+      expect(spec.dark).toHaveLength(5);
+      expect(spec.swatch).toMatch(/^#[0-9a-fA-F]{6}$/);
+    }
   });
 });

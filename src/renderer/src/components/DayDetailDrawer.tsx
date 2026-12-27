@@ -59,7 +59,7 @@ export const DayDetailDrawer: React.FC<DayDetailDrawerProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md h-full flex flex-col border-l p-6 animate-drawer-in"
+        className="w-full max-w-lg h-full flex flex-col border-l p-6 animate-drawer-in"
         style={{
           backgroundColor: 'var(--bg-surface)',
           borderColor: 'var(--border-subtle)'

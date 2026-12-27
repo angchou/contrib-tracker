@@ -81,6 +81,7 @@ export const OverallCalendarView: React.FC<OverallCalendarViewProps> = ({
   const now = new Date();
   const [year, setYear] = useState<number>(now.getFullYear());
   const [month, setMonth] = useState<number>(now.getMonth());
+  const [monthSlideDir, setMonthSlideDir] = useState<'left' | 'right' | null>(null);
   const [selectedTrackerIds, setSelectedTrackerIds] = useState<string[] | null>(
     null
   );
@@ -173,6 +174,7 @@ export const OverallCalendarView: React.FC<OverallCalendarViewProps> = ({
 
   const goPrevMonth = () => {
     setPopover(null);
+    setMonthSlideDir('left');
     if (month === 0) {
       setYear((y) => y - 1);
       setMonth(11);
@@ -183,6 +185,7 @@ export const OverallCalendarView: React.FC<OverallCalendarViewProps> = ({
 
   const goNextMonth = () => {
     setPopover(null);
+    setMonthSlideDir('right');
     if (month === 11) {
       setYear((y) => y + 1);
       setMonth(0);
@@ -442,6 +445,59 @@ export const OverallCalendarView: React.FC<OverallCalendarViewProps> = ({
 
       {/* Unified Calendar Grid */}
       <div className="surface-card ui-card animate-card-in">
+        {/* Symbol Legend (Circle, Diamond, Star + Done/Pending) */}
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-2.5 border-b ui-meta"
+          style={{
+            borderColor: 'var(--border-subtle)',
+            color: 'var(--text-secondary)'
+          }}
+        >
+          <div className="flex flex-wrap items-center gap-4">
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                className="w-2.5 h-2.5 rounded-full inline-block"
+                style={{ backgroundColor: 'var(--accent)' }}
+              />
+              <span>{t('calendar.legendCircle')}</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                className="w-2 h-2 rounded-[1.5px] rotate-45 inline-block"
+                style={{ backgroundColor: 'var(--accent)' }}
+              />
+              <span>{t('calendar.legendDiamond')}</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <Star
+                className="w-3 h-3 shrink-0"
+                style={{ color: 'var(--accent)' }}
+                fill="var(--accent)"
+              />
+              <span>{t('calendar.legendStar')}</span>
+            </span>
+          </div>
+          <div
+            className="flex items-center gap-3"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            <span className="inline-flex items-center gap-1">
+              <span
+                className="w-2 h-2 rounded-full inline-block border"
+                style={{ borderColor: 'var(--accent)' }}
+              />
+              <span>{t('calendar.legendPending')}</span>
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span
+                className="w-2 h-2 rounded-full inline-block"
+                style={{ backgroundColor: 'var(--accent)' }}
+              />
+              <span>{t('calendar.legendDone')}</span>
+            </span>
+          </div>
+        </div>
+
         <div className="grid grid-cols-7 gap-2 mb-2">
           {weekdays.map((wd) => (
             <div
@@ -454,7 +510,16 @@ export const OverallCalendarView: React.FC<OverallCalendarViewProps> = ({
           ))}
         </div>
 
-        <div className="grid grid-cols-7 gap-2">
+        <div
+          key={`${year}-${month}`}
+          className={`grid grid-cols-7 gap-2 ${
+            monthSlideDir === 'right'
+              ? 'animate-slide-in-right'
+              : monthSlideDir === 'left'
+              ? 'animate-slide-in-left'
+              : ''
+          }`}
+        >
           {cells.map((cell) => {
             const dueTasks = visibleTrackers
               .filter((tr) => isTrackerDueOnDate(tr, cell.date))

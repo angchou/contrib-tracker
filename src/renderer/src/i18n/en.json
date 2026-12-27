@@ -5,7 +5,7 @@
   },
   "onboarding": {
     "welcomeTitle": "Welcome to ContribTracker",
-    "welcomeSubtitle": "Track daily habits, schedule your days, and stay consistent — privately on your device.",
+    "welcomeSubtitle": "Track daily habits, schedule your days, and stay consistent",
     "stepProfileTitle": "Set up your profile",
     "stepProfileSubtitle": "Tell us what to call you and pick a style.",
     "stepReadyTitle": "You're all set!",
@@ -34,6 +34,7 @@
     "save": "Save Changes",
     "cancel": "Cancel",
     "delete": "Delete",
+    "undo": "Undo",
     "edit": "Edit",
     "close": "Close",
     "today": "Today",
@@ -92,6 +93,7 @@
     "thisWeek": "This week",
     "openDetail": "Open details",
     "combinedTooltip": "{{date}}: {{done}}/{{total}} trackers completed",
+    "combinedTooltipEmpty": "{{date}}: No scheduled trackers",
     "last14Days": "Last 14 Days Activity",
     "last14DaysSub": "Daily completed trackers & tasks",
     "consistency30d": "30-Day Consistency",
@@ -108,7 +110,12 @@
     "clickDayHint": "Click any day to view or quickly log all trackers",
     "showDots": "Task dots",
     "hideDots": "Hide dots",
-    "openSidePanel": "Open side panel"
+    "openSidePanel": "Open side panel",
+    "legendCircle": "Tracker",
+    "legendDiamond": "Tracker Time",
+    "legendStar": "Day Task",
+    "legendPending": "Pending",
+    "legendDone": "Done"
   },
   "todayView": {
     "title": "Daily Schedule",
@@ -161,6 +168,7 @@
     "unit": "Unit",
     "unitPlaceholder": "tasks, hours, pages, commits...",
     "palette": "Color Palette",
+    "vibrantPalettes": "Vibrant",
     "pastelPalettes": "Pastel",
     "classicPalettes": "Classic",
     "moreColors": "More colors",
@@ -178,6 +186,7 @@
     "stepSchedule": "Schedule",
     "stepMode": "Mode",
     "stepColor": "Color",
+    "stepModeColor": "Mode & Color",
     "next": "Next",
     "back": "Back",
     "create": "Create",
@@ -202,6 +211,7 @@
     "startTime": "From",
     "endTime": "To",
     "completed": "Mark as completed",
+    "completedAndDeleted": "Completed & deleted \"{{title}}\"",
     "color": "Color",
     "editTrackerTimeTitle": "Edit Tracker Time",
     "linkTracker": "Link to Tracker (optional)",
@@ -328,7 +338,7 @@
   },
   "profile": {
     "title": "Local Profile",
-    "subtitle": "Personalize your identity & app accent — stored 100% locally",
+    "subtitle": "Personalize your identity & app accent",
     "displayName": "Display Name",
     "handle": "Handle (@username)",
     "bio": "Bio / Personal Goal",
@@ -366,6 +376,8 @@
     "motionFull": "Full (60fps)",
     "motionReduced": "Reduced Motion",
     "motionHint": "Minimize animations for lower-end devices or motion sensitivity",
+    "tetrisOverlap": "Tetris Overlap Layout",
+    "tetrisOverlapDesc": "Expand overlapping tasks into adjacent empty slots to eliminate white gaps",
     "updatesTitle": "App Updates",
     "updateCheck": "Check for Updates",
     "updateChecking": "Checking...",
@@ -400,6 +412,15 @@
     "actionError": "Error: {{error}}"
   },
   "palettes": {
+    "emerald": "Emerald",
+    "cyan": "Cyan",
+    "cobalt": "Cobalt",
+    "electric": "Electric Indigo",
+    "violet": "Bright Violet",
+    "magenta": "Magenta",
+    "crimson": "Crimson",
+    "gold": "Gold",
+    "lime": "Lime",
     "sage": "Matcha Sage",
     "sky": "Cloud Sky",
     "lavender": "Soft Lavender",
@@ -565,6 +586,7 @@
     "muteTaskNotify": "Mute notification",
     "unmuteTaskNotify": "Enable notification",
     "moveToAllDay": "Move to All Day",
+    "restorePreviousTime": "Restore",
     "duplicateNextDay": "Duplicate to next day"
   }
 }

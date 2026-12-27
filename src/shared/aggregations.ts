@@ -230,17 +230,58 @@ export function getTrackerRepeatDates(
   return dates;
 }
 
+const entryIndexCache = new WeakMap<
+  Record<string, ContributionEntry>,
+  Map<string, Map<string, ContributionEntry>>
+>();
+
+/**
+ * Builds (and caches via WeakMap) a TrackerId -> (Date -> Entry) index in O(E).
+ * Eliminates repeated O(T * E) Object.entries() scans over multi-year datasets.
+ */
+export function indexEntriesByTracker(
+  entries: Record<string, ContributionEntry>
+): Map<string, Map<string, ContributionEntry>> {
+  const cached = entryIndexCache.get(entries);
+  if (cached) return cached;
+  const byTracker = new Map<string, Map<string, ContributionEntry>>();
+  for (const entry of Object.values(entries)) {
+    if (!entry || !entry.trackerId) continue;
+    let tMap = byTracker.get(entry.trackerId);
+    if (!tMap) {
+      tMap = new Map<string, ContributionEntry>();
+      byTracker.set(entry.trackerId, tMap);
+    }
+    tMap.set(entry.date, entry);
+  }
+  entryIndexCache.set(entries, byTracker);
+  return byTracker;
+}
+
 export function getEntriesForTracker(
   entries: Record<string, ContributionEntry>,
   trackerId: string
 ): Map<string, ContributionEntry> {
-  const map = new Map<string, ContributionEntry>();
-  const prefix = `${trackerId}:`;
-  for (const [k, entry] of Object.entries(entries)) {
-    if (k.startsWith(prefix) && entry.trackerId === trackerId) {
-      map.set(entry.date, entry);
-    }
+  return indexEntriesByTracker(entries).get(trackerId) ?? new Map<string, ContributionEntry>();
+}
+
+const dayTaskDateCache = new WeakMap<
+  readonly { date: string }[],
+  Map<string, unknown[]>
+>();
+
+export function indexDayTasksByDate<T extends { date: string }>(
+  dayTasks: readonly T[]
+): Map<string, T[]> {
+  const cached = dayTaskDateCache.get(dayTasks);
+  if (cached) return cached as Map<string, T[]>;
+  const map = new Map<string, T[]>();
+  for (const dt of dayTasks) {
+    const arr = map.get(dt.date);
+    if (arr) arr.push(dt);
+    else map.set(dt.date, [dt]);
   }
+  dayTaskDateCache.set(dayTasks, map as Map<string, unknown[]>);
   return map;
 }
 
@@ -336,7 +377,8 @@ export function buildCombinedDayMatrix(
   year: number,
   weekStart: WeekStart,
   entries: Record<string, ContributionEntry>,
-  trackers: Tracker[]
+  trackers: Tracker[],
+  completedTrackerDates?: ReadonlySet<string>
 ): CombinedDayMatrix {
   const activeTrackers = trackers.filter((t) => !t.archived);
   const jan1 = new Date(year, 0, 1);
@@ -346,6 +388,7 @@ export function buildCombinedDayMatrix(
   const gridEnd = new Date(dec31WeekStart);
   gridEnd.setDate(gridEnd.getDate() + 6);
 
+  const byTracker = indexEntriesByTracker(entries);
   const weeks: CombinedDayCell[][] = [];
   const monthLabels: MonthLabel[] = [];
   const seenMonths = new Set<number>();
@@ -359,6 +402,7 @@ export function buildCombinedDayMatrix(
       const dateStr = formatLocalDate(cursor);
       const inYear = cursor.getFullYear() === year;
       let completedTrackers = 0;
+      let dueTrackersCount = 0;
       let totalValue = 0;
       const trackerIds: string[] = [];
 
@@ -369,10 +413,15 @@ export function buildCombinedDayMatrix(
         }
 
         for (const t of activeTrackers) {
-          const entry = entries[entryKey(t.id, dateStr)];
-          if (entry && entry.value > 0) {
+          if (!isTrackerDueOnDate(t, dateStr)) continue;
+          dueTrackersCount++;
+          const entry = byTracker.get(t.id)?.get(dateStr);
+          const taskCompleted = Boolean(
+            completedTrackerDates && completedTrackerDates.has(entryKey(t.id, dateStr))
+          );
+          if ((entry && entry.value > 0) || taskCompleted) {
             completedTrackers++;
-            totalValue += t.mode === 'boolean' ? 1 : entry.value;
+            totalValue += t.mode === 'boolean' ? 1 : (entry?.value ?? 1);
             trackerIds.push(t.id);
           }
         }
@@ -382,9 +431,9 @@ export function buildCombinedDayMatrix(
         date: dateStr,
         inYear,
         completedTrackers,
-        totalTrackers: activeTrackers.length,
+        totalTrackers: dueTrackersCount,
         totalValue,
-        level: inYear ? getCombinedDayLevel(completedTrackers, activeTrackers.length) : 0,
+        level: inYear ? getCombinedDayLevel(completedTrackers, dueTrackersCount) : 0,
         trackerIds
       });
 
@@ -403,6 +452,7 @@ export interface WeekSummary {
   endDate: string;
   total: number;
   activeDays: number;
+  scheduledDays: number;
   target: number | null;
   percent: number | null;
   level: ContributionLevel;
@@ -419,20 +469,28 @@ export function buildWeekSummaries(
   return matrix.weeks.map((days, idx) => {
     let total = 0;
     let activeDays = 0;
+    let scheduledDays = 0;
     for (const d of days) {
       if (!d.inYear) continue;
+      if (isTrackerDueOnDate(tracker, d.date)) {
+        scheduledDays++;
+      }
       if (d.value > 0) {
         activeDays++;
         total += tracker.mode === 'boolean' ? 1 : d.value;
       }
     }
-    const target =
+    const explicitTarget =
       tracker.weeklyTarget && tracker.weeklyTarget > 0
         ? tracker.weeklyTarget
         : null;
-    const percent = target ? Math.round((total / target) * 100) : null;
-    const level: ContributionLevel = target
-      ? getAggregatedLevel(total, target)
+    const effectiveTarget =
+      explicitTarget ?? (tracker.mode === 'boolean' && scheduledDays > 0 ? scheduledDays : null);
+    const percent = effectiveTarget
+      ? Math.min(100, Math.round((total / effectiveTarget) * 100))
+      : null;
+    const level: ContributionLevel = effectiveTarget
+      ? getAggregatedLevel(total, effectiveTarget)
       : total > 0
         ? getContributionLevel(total, tracker.mode, tracker.thresholds)
         : 0;
@@ -442,7 +500,8 @@ export function buildWeekSummaries(
       endDate: days[6].date,
       total,
       activeDays,
-      target,
+      scheduledDays,
+      target: explicitTarget,
       percent,
       level,
       days
@@ -455,6 +514,7 @@ export interface MonthSummary {
   year: number;
   total: number;
   activeDays: number;
+  scheduledDays: number;
   daysInMonth: number;
   target: number | null;
   percent: number | null;
@@ -473,21 +533,29 @@ export function buildMonthSummaries(
     const daysInMonth = new Date(year, m + 1, 0).getDate();
     let total = 0;
     let activeDays = 0;
+    let scheduledDays = 0;
     for (let day = 1; day <= daysInMonth; day++) {
       const dateStr = `${year}-${String(m + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      if (isTrackerDueOnDate(tracker, dateStr)) {
+        scheduledDays++;
+      }
       const entry = trackerMap.get(dateStr);
       if (entry && entry.value > 0) {
         activeDays++;
         total += tracker.mode === 'boolean' ? 1 : entry.value;
       }
     }
-    const target =
+    const explicitTarget =
       tracker.monthlyTarget && tracker.monthlyTarget > 0
         ? tracker.monthlyTarget
         : null;
-    const percent = target ? Math.round((total / target) * 100) : null;
-    const level: ContributionLevel = target
-      ? getAggregatedLevel(total, target)
+    const effectiveTarget =
+      explicitTarget ?? (tracker.mode === 'boolean' && scheduledDays > 0 ? scheduledDays : null);
+    const percent = effectiveTarget
+      ? Math.min(100, Math.round((total / effectiveTarget) * 100))
+      : null;
+    const level: ContributionLevel = effectiveTarget
+      ? getAggregatedLevel(total, effectiveTarget)
       : total > 0
         ? getContributionLevel(total, tracker.mode, tracker.thresholds)
         : 0;
@@ -496,8 +564,9 @@ export function buildMonthSummaries(
       year,
       total,
       activeDays,
+      scheduledDays,
       daysInMonth,
-      target,
+      target: explicitTarget,
       percent,
       level
     });
@@ -545,6 +614,7 @@ export interface TrackerStats {
   yearTotal: number;
   allTimeTotal: number;
   yearActiveDays: number;
+  elapsedScheduledDays: number;
   currentStreak: number;
   longestStreak: number;
   averagePerActiveDay: number;
@@ -639,14 +709,15 @@ export function calculateTrackerStats(
     yearTotal,
     allTimeTotal,
     yearActiveDays,
+    elapsedScheduledDays,
     currentStreak,
     longestStreak,
     averagePerActiveDay:
       yearActiveDays > 0 ? Math.round((yearTotal / yearActiveDays) * 10) / 10 : 0,
-    yearCompletionRate: Math.min(
-      100,
-      Math.round((yearActiveDays / Math.max(1, elapsedScheduledDays)) * 100)
-    ),
+    yearCompletionRate:
+      elapsedScheduledDays > 0
+        ? Math.min(100, Math.round((yearActiveDays / elapsedScheduledDays) * 100))
+        : 0,
     todayValue
   };
 }

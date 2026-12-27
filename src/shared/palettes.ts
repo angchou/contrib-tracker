@@ -2,7 +2,7 @@ import type { PaletteId } from './types';
 
 export interface PaletteSpec {
   id: PaletteId;
-  group: 'pastel' | 'classic';
+  group: 'pastel' | 'vibrant' | 'classic';
   light: [string, string, string, string, string];
   dark: [string, string, string, string, string];
   accentLight: string;
@@ -136,6 +136,107 @@ export const PALETTES: Record<PaletteId, PaletteSpec> = {
     swatch: '#869BB8'
   },
 
+  // Vibrant high-contrast palettes
+  emerald: {
+    id: 'emerald',
+    group: 'vibrant',
+    light: ['#E9EDF2', '#A7F3D0', '#34D399', '#10B981', '#047857'],
+    dark: ['#1D2633', '#064E3B', '#047857', '#10B981', '#34D399'],
+    accentLight: '#059669',
+    accentDark: '#34D399',
+    accentSoftLight: 'rgba(5, 150, 105, 0.14)',
+    accentSoftDark: 'rgba(52, 211, 153, 0.17)',
+    swatch: '#10B981'
+  },
+  cyan: {
+    id: 'cyan',
+    group: 'vibrant',
+    light: ['#E9EDF2', '#A5F3FC', '#22D3EE', '#06B6D4', '#0E7490'],
+    dark: ['#1D2633', '#164E63', '#0E7490', '#06B6D4', '#22D3EE'],
+    accentLight: '#0891B2',
+    accentDark: '#22D3EE',
+    accentSoftLight: 'rgba(8, 145, 178, 0.14)',
+    accentSoftDark: 'rgba(34, 211, 238, 0.17)',
+    swatch: '#06B6D4'
+  },
+  cobalt: {
+    id: 'cobalt',
+    group: 'vibrant',
+    light: ['#E9EDF2', '#BFDBFE', '#60A5FA', '#2563EB', '#1D4ED8'],
+    dark: ['#1D2633', '#1E3A8A', '#1D4ED8', '#3B82F6', '#60A5FA'],
+    accentLight: '#2563EB',
+    accentDark: '#60A5FA',
+    accentSoftLight: 'rgba(37, 99, 235, 0.14)',
+    accentSoftDark: 'rgba(96, 165, 250, 0.17)',
+    swatch: '#2563EB'
+  },
+  electric: {
+    id: 'electric',
+    group: 'vibrant',
+    light: ['#E9EDF2', '#C7D2FE', '#818CF8', '#4F46E5', '#3730A3'],
+    dark: ['#1D2633', '#312E81', '#4338CA', '#6366F1', '#818CF8'],
+    accentLight: '#4F46E5',
+    accentDark: '#818CF8',
+    accentSoftLight: 'rgba(79, 70, 229, 0.14)',
+    accentSoftDark: 'rgba(129, 140, 248, 0.17)',
+    swatch: '#4F46E5'
+  },
+  violet: {
+    id: 'violet',
+    group: 'vibrant',
+    light: ['#E9EDF2', '#E9D5FF', '#C084FC', '#9333EA', '#6B21A8'],
+    dark: ['#1D2633', '#4C1D95', '#7E22CE', '#A855F7', '#C084FC'],
+    accentLight: '#9333EA',
+    accentDark: '#C084FC',
+    accentSoftLight: 'rgba(147, 51, 234, 0.14)',
+    accentSoftDark: 'rgba(192, 132, 252, 0.17)',
+    swatch: '#9333EA'
+  },
+  magenta: {
+    id: 'magenta',
+    group: 'vibrant',
+    light: ['#E9EDF2', '#F5D0FE', '#E879F9', '#D946EF', '#A21CAF'],
+    dark: ['#1D2633', '#701A75', '#A21CAF', '#D946EF', '#E879F9'],
+    accentLight: '#C026D3',
+    accentDark: '#E879F9',
+    accentSoftLight: 'rgba(192, 38, 211, 0.14)',
+    accentSoftDark: 'rgba(232, 121, 249, 0.17)',
+    swatch: '#D946EF'
+  },
+  crimson: {
+    id: 'crimson',
+    group: 'vibrant',
+    light: ['#E9EDF2', '#FECACA', '#F87171', '#EF4444', '#B91C1C'],
+    dark: ['#1D2633', '#7F1D1D', '#B91C1C', '#EF4444', '#F87171'],
+    accentLight: '#DC2626',
+    accentDark: '#F87171',
+    accentSoftLight: 'rgba(220, 38, 38, 0.14)',
+    accentSoftDark: 'rgba(248, 113, 113, 0.17)',
+    swatch: '#EF4444'
+  },
+  gold: {
+    id: 'gold',
+    group: 'vibrant',
+    light: ['#E9EDF2', '#FEF08A', '#FACC15', '#EAB308', '#A16207'],
+    dark: ['#1D2633', '#713F12', '#A16207', '#EAB308', '#FACC15'],
+    accentLight: '#CA8A04',
+    accentDark: '#FACC15',
+    accentSoftLight: 'rgba(202, 138, 4, 0.15)',
+    accentSoftDark: 'rgba(250, 204, 21, 0.18)',
+    swatch: '#EAB308'
+  },
+  lime: {
+    id: 'lime',
+    group: 'vibrant',
+    light: ['#E9EDF2', '#D9F99D', '#A3E635', '#65A30D', '#3F6212'],
+    dark: ['#1D2633', '#365314', '#4D7C0F', '#84CC16', '#A3E635'],
+    accentLight: '#65A30D',
+    accentDark: '#A3E635',
+    accentSoftLight: 'rgba(101, 163, 13, 0.14)',
+    accentSoftDark: 'rgba(163, 230, 53, 0.17)',
+    swatch: '#84CC16'
+  },
+
   // Classic palettes
   green: {
     id: 'green',
@@ -207,8 +308,23 @@ export const PASTEL_PALETTE_IDS: PaletteId[] = [
   'coral',
   'slate'
 ];
+export const VIBRANT_PALETTE_IDS: PaletteId[] = [
+  'emerald',
+  'cyan',
+  'cobalt',
+  'electric',
+  'violet',
+  'magenta',
+  'crimson',
+  'gold',
+  'lime'
+];
 export const CLASSIC_PALETTE_IDS: PaletteId[] = ['green', 'blue', 'purple', 'orange', 'rose'];
-export const PALETTE_IDS: PaletteId[] = [...PASTEL_PALETTE_IDS, ...CLASSIC_PALETTE_IDS];
+export const PALETTE_IDS: PaletteId[] = [
+  ...VIBRANT_PALETTE_IDS,
+  ...PASTEL_PALETTE_IDS,
+  ...CLASSIC_PALETTE_IDS
+];
 
 export function getLevelColor(
   palette: PaletteId,

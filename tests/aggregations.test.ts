@@ -208,11 +208,14 @@ describe('aggregations', () => {
 
     const weeks = buildWeekSummaries(2026, 1, entries, mwfTracker);
     expect(weeks[0].target).toBeNull();
-    expect(weeks[0].percent).toBeNull();
+    // Boolean trackers without explicit target evaluate % against committed scheduledDays
+    expect(weeks[0].scheduledDays).toBeGreaterThan(0);
+    expect(weeks[0].percent).toBe(0);
 
     const months = buildMonthSummaries(2026, entries, mwfTracker);
     expect(months[5].target).toBeNull();
-    expect(months[5].percent).toBeNull();
+    expect(months[5].scheduledDays).toBe(13); // 13 Mon/Wed/Fri in June 2026
+    expect(months[5].percent).toBe(Math.round((3 / 13) * 100));
     expect(months[5].total).toBe(3);
 
     // Bounded startDate & endDate should exclude dates outside the range
@@ -271,5 +274,108 @@ describe('aggregations', () => {
     const ongoingDates = getTrackerRepeatDates(ongoing, '2026-01-01', '2026-12-31');
     expect(ongoingDates[ongoingDates.length - 1]).toBe('2026-03-06');
     expect(ongoingDates.length).toBe(65); // inclusive of Jan 1..Mar 6
+  });
+
+  it('evaluates committed activeDays (e.g. Mon-Thu 4/4 = 100%) instead of 7 days/week', () => {
+    const monThuTracker: Tracker = {
+      ...boolTracker,
+      id: 'mon-thu',
+      name: 'Mon-Thu Study',
+      activeDays: [1, 2, 3, 4], // Mon, Tue, Wed, Thu
+      startDate: '2026-06-01', // Monday
+      endDate: null,
+      weeklyTarget: null,
+      monthlyTarget: null
+    };
+    const entries: Record<string, ContributionEntry> = {};
+    for (const d of ['2026-06-01', '2026-06-02', '2026-06-03', '2026-06-04']) {
+      entries[entryKey('mon-thu', d)] = {
+        trackerId: 'mon-thu',
+        date: d,
+        value: 1,
+        updatedAt: `${d}T12:00:00Z`
+      };
+    }
+
+    const weeks = buildWeekSummaries(2026, 1, entries, monThuTracker);
+    const juneWeek = weeks.find((w) => w.startDate === '2026-06-01')!;
+    expect(juneWeek.scheduledDays).toBe(4);
+    expect(juneWeek.activeDays).toBe(4);
+    expect(juneWeek.percent).toBe(100);
+    expect(juneWeek.level).toBe(4);
+
+    // By Sunday 2026-06-07, only 4 scheduled days elapsed and all 4 are done -> 100%
+    const stats = calculateTrackerStats(entries, monThuTracker, 2026, '2026-06-07');
+    expect(stats.elapsedScheduledDays).toBe(4);
+    expect(stats.yearCompletionRate).toBe(100);
+  });
+
+  it('counts only scheduled trackers per day in buildCombinedDayMatrix', () => {
+    // 2026-06-01 is Mon (both mwfTracker & countTracker due)
+    // 2026-06-02 is Tue (only countTracker due; mwfTracker NOT due)
+    const entries: Record<string, ContributionEntry> = {
+      [entryKey('work-a', '2026-06-02')]: {
+        trackerId: 'work-a',
+        date: '2026-06-02',
+        value: 2,
+        updatedAt: '2026-06-02T10:00:00Z'
+      }
+    };
+    const completedTasks = new Set<string>([entryKey('mwf-workout', '2026-06-01')]);
+
+    const combined = buildCombinedDayMatrix(
+      2026,
+      1,
+      entries,
+      [countTracker, mwfTracker],
+      completedTasks
+    );
+    const mon = combined.weeks.flat().find((c) => c.date === '2026-06-01')!;
+    const tue = combined.weeks.flat().find((c) => c.date === '2026-06-02')!;
+
+    expect(mon.totalTrackers).toBe(2);
+    expect(mon.completedTrackers).toBe(1);
+
+    // On Tuesday, only work-a is scheduled, and it's done -> 1/1 -> level 4
+    expect(tue.totalTrackers).toBe(1);
+    expect(tue.completedTrackers).toBe(1);
+    expect(tue.level).toBe(4);
+  });
+
+  it('stays fast on 3-year scale datasets (15 trackers x 1095 days)', () => {
+    const trackers: Tracker[] = Array.from({ length: 15 }, (_, i) => ({
+      ...boolTracker,
+      id: `tr-${i}`,
+      name: `Tracker ${i}`,
+      startDate: '2024-01-01',
+      activeDays: i % 2 === 0 ? [1, 2, 3, 4, 5] : [0, 1, 2, 3, 4, 5, 6]
+    }));
+
+    const entries: Record<string, ContributionEntry> = {};
+    const start = new Date(2024, 0, 1);
+    for (let dayOffset = 0; dayOffset < 1095; dayOffset++) {
+      const d = new Date(start);
+      d.setDate(start.getDate() + dayOffset);
+      const dateStr = formatLocalDate(d);
+      for (let t = 0; t < trackers.length; t++) {
+        if ((dayOffset + t) % 3 !== 0) {
+          entries[entryKey(trackers[t].id, dateStr)] = {
+            trackerId: trackers[t].id,
+            date: dateStr,
+            value: 1,
+            updatedAt: `${dateStr}T12:00:00Z`
+          };
+        }
+      }
+    }
+
+    const t0 = performance.now();
+    const matrix = buildCombinedDayMatrix(2026, 1, entries, trackers);
+    const stats = calculateGlobalStats(entries, trackers, 2026, '2026-12-27');
+    const elapsedMs = performance.now() - t0;
+
+    expect(matrix.weeks.length).toBeGreaterThanOrEqual(52);
+    expect(stats.yearActiveDays).toBeGreaterThan(200);
+    expect(elapsedMs).toBeLessThan(500);
   });
 });

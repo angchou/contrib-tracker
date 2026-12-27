@@ -32,6 +32,7 @@ import {
   Zap
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { ToggleSwitch } from './ui/ToggleSwitch';
 import { getTodayString, isTrackerEnded } from '../../../shared/aggregations';
 import { PALETTES } from '../../../shared/palettes';
 import {
@@ -74,6 +75,10 @@ interface SettingsModalProps {
   initialTab?: SettingsTab;
   onClose: () => void;
   onUpdateSettings: (partial: Partial<AppSettings>) => Promise<void>;
+  onChangeTheme?: (
+    theme: ThemeMode,
+    event?: React.MouseEvent<HTMLButtonElement>
+  ) => void;
   onResumeTracker: (tracker: Tracker) => Promise<void>;
   onViewTracker: (trackerId: string) => void;
   onDeleteTracker: (trackerId: string) => Promise<void>;
@@ -99,6 +104,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   initialTab = 'general',
   onClose,
   onUpdateSettings,
+  onChangeTheme,
   onResumeTracker,
   onViewTracker,
   onDeleteTracker,
@@ -521,7 +527,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   ]).map((th) => (
                     <button
                       key={th.id}
-                      onClick={() => onUpdateSettings({ theme: th.id })}
+                      onClick={(e) => {
+                        if (onChangeTheme) {
+                          onChangeTheme(th.id, e);
+                        } else {
+                          onUpdateSettings({ theme: th.id });
+                        }
+                      }}
                       className={`py-2 rounded-xl ui-label font-semibold border transition-colors ${
                         settings.theme === th.id
                           ? 'accent-soft-badge border-[var(--accent)]'
@@ -608,6 +620,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <p className="ui-meta" style={{ color: 'var(--text-muted)' }}>
                   {t('settings.motionHint')}
                 </p>
+              </div>
+
+              <div
+                onClick={() =>
+                  onUpdateSettings({
+                    tetrisOverlapLayout: !(settings.tetrisOverlapLayout !== false)
+                  })
+                }
+                className="flex items-start justify-between gap-4 p-4 rounded-2xl elevated-box cursor-pointer"
+              >
+                <div>
+                  <div className="ui-card-title font-semibold">
+                    {t('settings.tetrisOverlap')}
+                  </div>
+                  <div
+                    className="ui-label mt-0.5"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    {t('settings.tetrisOverlapDesc')}
+                  </div>
+                </div>
+                <div className="mt-0.5">
+                  <ToggleSwitch
+                    checked={settings.tetrisOverlapLayout !== false}
+                    onChange={(checked) =>
+                      onUpdateSettings({ tetrisOverlapLayout: checked })
+                    }
+                    ariaLabel={t('settings.tetrisOverlap')}
+                  />
+                </div>
               </div>
             </>
           )}
@@ -872,21 +914,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </p>
                 </div>
 
-                <label className="flex items-center justify-between gap-3 ui-subcard elevated-box cursor-pointer">
+                <div
+                  onClick={() =>
+                    onUpdateSettings({
+                      showInternationalHolidays: !(settings.showInternationalHolidays ?? true)
+                    })
+                  }
+                  className="flex items-center justify-between gap-3 ui-subcard elevated-box cursor-pointer"
+                >
                   <span className="ui-label font-medium">
                     {t('holidays.showInternational')}
                   </span>
-                  <input
-                    type="checkbox"
+                  <ToggleSwitch
                     checked={settings.showInternationalHolidays ?? true}
-                    onChange={(e) =>
+                    onChange={(checked) =>
                       onUpdateSettings({
-                        showInternationalHolidays: e.target.checked
+                        showInternationalHolidays: checked
                       })
                     }
-                    className="w-4 h-4 accent-[var(--accent)]"
+                    ariaLabel={t('holidays.showInternational')}
                   />
-                </label>
+                </div>
 
                 <div className="ui-subcard elevated-box space-y-2.5">
                   <div className="ui-label font-semibold">
@@ -907,15 +955,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         if (val) setHolDate(val);
                       }}
                     />
-                    <label className="inline-flex items-center gap-1.5 ui-meta cursor-pointer px-2">
-                      <input
-                        type="checkbox"
+                    <div
+                      onClick={() => setHolAnnual((v) => !v)}
+                      className="inline-flex items-center gap-2 ui-meta cursor-pointer px-2"
+                    >
+                      <ToggleSwitch
+                        size="sm"
                         checked={holAnnual}
-                        onChange={(e) => setHolAnnual(e.target.checked)}
-                        className="w-3.5 h-3.5 accent-[var(--accent)]"
+                        onChange={setHolAnnual}
+                        ariaLabel={t('holidays.annual')}
                       />
-                      {t('holidays.annual')}
-                    </label>
+                      <span>{t('holidays.annual')}</span>
+                    </div>
                     <button
                       type="button"
                       disabled={!holName.trim() || !holDate}
@@ -1069,7 +1120,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {tab === 'reminder' && (
             <>
-              <label className="flex items-start justify-between gap-4 p-4 rounded-2xl elevated-box cursor-pointer">
+              <div
+                onClick={() =>
+                  onUpdateSettings({
+                    reminder: {
+                      ...settings.reminder,
+                      minimizeToTray: !settings.reminder.minimizeToTray
+                    }
+                  })
+                }
+                className="flex items-start justify-between gap-4 p-4 rounded-2xl elevated-box cursor-pointer"
+              >
                 <div>
                   <div className="ui-card-title font-semibold">
                     {t('settings.minimizeToTray')}
@@ -1078,39 +1139,49 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     {t('settings.minimizeToTrayDesc')}
                   </div>
                 </div>
-                <input
-                  type="checkbox"
-                  checked={settings.reminder.minimizeToTray}
-                  onChange={(e) =>
-                    onUpdateSettings({
-                      reminder: {
-                        ...settings.reminder,
-                        minimizeToTray: e.target.checked
-                      }
-                    })
-                  }
-                  className="mt-1 w-4 h-4 accent-[var(--accent)]"
-                />
-              </label>
+                <div className="mt-0.5">
+                  <ToggleSwitch
+                    checked={settings.reminder.minimizeToTray}
+                    onChange={(checked) =>
+                      onUpdateSettings({
+                        reminder: {
+                          ...settings.reminder,
+                          minimizeToTray: checked
+                        }
+                      })
+                    }
+                    ariaLabel={t('settings.minimizeToTray')}
+                  />
+                </div>
+              </div>
 
-              <label className="flex items-center justify-between gap-4 p-4 rounded-2xl elevated-box cursor-pointer">
+              <div
+                onClick={() =>
+                  onUpdateSettings({
+                    reminder: {
+                      ...settings.reminder,
+                      enabled: !settings.reminder.enabled
+                    }
+                  })
+                }
+                className="flex items-center justify-between gap-4 p-4 rounded-2xl elevated-box cursor-pointer"
+              >
                 <div className="ui-card-title font-semibold">
                   {t('settings.reminderEnabled')}
                 </div>
-                <input
-                  type="checkbox"
+                <ToggleSwitch
                   checked={settings.reminder.enabled}
-                  onChange={(e) =>
+                  onChange={(checked) =>
                     onUpdateSettings({
                       reminder: {
                         ...settings.reminder,
-                        enabled: e.target.checked
+                        enabled: checked
                       }
                     })
                   }
-                  className="w-4 h-4 accent-[var(--accent)]"
+                  ariaLabel={t('settings.reminderEnabled')}
                 />
-              </label>
+              </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
@@ -1158,24 +1229,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </div>
 
-              <label className="flex items-center justify-between gap-4 p-3.5 rounded-xl elevated-box cursor-pointer">
+              <div
+                onClick={() =>
+                  onUpdateSettings({
+                    reminder: {
+                      ...settings.reminder,
+                      onlyIfIncomplete: !settings.reminder.onlyIfIncomplete
+                    }
+                  })
+                }
+                className="flex items-center justify-between gap-4 p-3.5 rounded-xl elevated-box cursor-pointer"
+              >
                 <span className="ui-label font-medium">
                   {t('settings.onlyIfIncomplete')}
                 </span>
-                <input
-                  type="checkbox"
+                <ToggleSwitch
                   checked={settings.reminder.onlyIfIncomplete}
-                  onChange={(e) =>
+                  onChange={(checked) =>
                     onUpdateSettings({
                       reminder: {
                         ...settings.reminder,
-                        onlyIfIncomplete: e.target.checked
+                        onlyIfIncomplete: checked
                       }
                     })
                   }
-                  className="w-4 h-4 accent-[var(--accent)]"
+                  ariaLabel={t('settings.onlyIfIncomplete')}
                 />
-              </label>
+              </div>
 
               {/* Day Task Notifications & Custom Sound */}
               {(() => {
@@ -1231,18 +1311,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           </div>
                         </div>
                       </div>
-                      <input
-                        type="checkbox"
+                      <ToggleSwitch
                         checked={settings.reminder.taskNotificationsEnabled !== false}
-                        onChange={(e) =>
+                        onChange={(checked) =>
                           onUpdateSettings({
                             reminder: {
                               ...settings.reminder,
-                              taskNotificationsEnabled: e.target.checked
+                              taskNotificationsEnabled: checked
                             }
                           })
                         }
-                        className="w-4 h-4 accent-[var(--accent)] cursor-pointer"
+                        ariaLabel={t('notifications.sectionTitle')}
                       />
                     </div>
 
@@ -1376,19 +1455,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                     {sound.mode === 'voice' && (
                       <div className="space-y-2.5 p-3 rounded-xl surface-card">
-                        <label className="flex items-center justify-between gap-3 cursor-pointer">
+                        <div
+                          onClick={() =>
+                            updateSound({ voiceChimeBefore: !sound.voiceChimeBefore })
+                          }
+                          className="flex items-center justify-between gap-3 cursor-pointer"
+                        >
                           <span className="ui-label font-medium">
                             {t('notifications.voiceChimeBefore')}
                           </span>
-                          <input
-                            type="checkbox"
+                          <ToggleSwitch
+                            size="sm"
                             checked={sound.voiceChimeBefore}
-                            onChange={(e) =>
-                              updateSound({ voiceChimeBefore: e.target.checked })
+                            onChange={(checked) =>
+                              updateSound({ voiceChimeBefore: checked })
                             }
-                            className="w-4 h-4 accent-[var(--accent)]"
+                            ariaLabel={t('notifications.voiceChimeBefore')}
                           />
-                        </label>
+                        </div>
                         <div className="flex items-center justify-between gap-3">
                           <span className="ui-meta font-semibold" style={{ color: 'var(--text-muted)' }}>
                             {t('notifications.voiceRate')} ({sound.voiceRate.toFixed(1)}x)
@@ -1428,15 +1512,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </div>
 
                         <div className="flex items-center gap-2.5">
-                          <label className="inline-flex items-center gap-1.5 ui-meta font-medium cursor-pointer">
-                            <input
-                              type="checkbox"
+                          <div
+                            onClick={() => updateSound({ loop: !sound.loop })}
+                            className="inline-flex items-center gap-2 ui-meta font-medium cursor-pointer"
+                          >
+                            <ToggleSwitch
+                              size="sm"
                               checked={sound.loop}
-                              onChange={(e) => updateSound({ loop: e.target.checked })}
-                              className="w-3.5 h-3.5 accent-[var(--accent)]"
+                              onChange={(checked) => updateSound({ loop: checked })}
+                              ariaLabel={t('notifications.loopSound')}
                             />
-                            {t('notifications.loopSound')}
-                          </label>
+                            <span>{t('notifications.loopSound')}</span>
+                          </div>
 
                           <button
                             type="button"

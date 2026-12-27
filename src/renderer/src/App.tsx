@@ -1,5 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { RotateCcw, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { PALETTES } from '../../shared/palettes';
 import {
   addDays,
   closeTrackerOnDate,
@@ -101,6 +104,61 @@ export default function App() {
   const [aiModalOpen, setAiModalOpen] = useState(false);
   const [activeTaskNotif, setActiveTaskNotif] =
     useState<TaskNotificationPayload | null>(null);
+  const [undoDeletedTasks, setUndoDeletedTasks] = useState<DayTask[]>([]);
+  const undoTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+    };
+  }, []);
+
+  const pushDeletedTaskForUndo = (task: DayTask) => {
+    setUndoDeletedTasks((prev) => [...prev, task]);
+    if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+    undoTimerRef.current = window.setTimeout(() => {
+      setUndoDeletedTasks([]);
+      undoTimerRef.current = null;
+    }, 6000);
+  };
+
+  const handleUndoDeletedTask = async () => {
+    if (undoDeletedTasks.length === 0) return;
+    const latest = undoDeletedTasks[undoDeletedTasks.length - 1];
+    const remaining = undoDeletedTasks.slice(0, -1);
+    setUndoDeletedTasks(remaining);
+    if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+    if (remaining.length > 0) {
+      undoTimerRef.current = window.setTimeout(() => {
+        setUndoDeletedTasks([]);
+        undoTimerRef.current = null;
+      }, 6000);
+    } else {
+      undoTimerRef.current = null;
+    }
+
+    await createDayTask({
+      date: latest.date,
+      title: latest.title,
+      allDay: latest.allDay,
+      startTime: latest.startTime,
+      endTime: latest.endTime,
+      previousStartTime: latest.previousStartTime,
+      previousEndTime: latest.previousEndTime,
+      note: latest.note,
+      completed: false,
+      palette: latest.palette,
+      notifyEnabled: latest.notifyEnabled,
+      notifyLeadMinutes: latest.notifyLeadMinutes,
+      notifySoundMode: latest.notifySoundMode
+    });
+  };
+
+  const handleDismissUndoToast = () => {
+    if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+    undoTimerRef.current = null;
+    setUndoDeletedTasks([]);
+  };
 
   useEffect(() => {
     const zoom = data?.settings.zoom ?? 100;
@@ -258,7 +316,7 @@ export default function App() {
             const order: Array<'light' | 'dark' | 'system'> = ['light', 'dark', 'system'];
             const next =
               order[(order.indexOf(data.settings.theme) + 1) % order.length];
-            updateSettings({ theme: next });
+            applyThemeWithTransition(next);
             break;
           }
         }
@@ -329,18 +387,42 @@ export default function App() {
     }
   };
 
-  const handleToggleTheme = (event?: React.MouseEvent<HTMLButtonElement>) => {
-    const nextTheme = isDark ? 'light' : 'dark';
+  const applyThemeWithTransition = (
+    nextTheme: 'light' | 'dark' | 'system',
+    event?: React.MouseEvent<HTMLButtonElement>
+  ) => {
+    const resolveDark = () =>
+      nextTheme === 'dark' ||
+      (nextTheme === 'system' &&
+        window.matchMedia('(prefers-color-scheme: dark)').matches);
+
     const doc = document as Document & {
       startViewTransition?: (cb: () => void | Promise<void>) => {
         ready: Promise<void>;
       };
     };
 
+    const applyThemeDomNow = () => {
+      const dark = resolveDark();
+      const root = document.documentElement;
+      root.classList.toggle('dark', dark);
+      const palette = PALETTES[data.profile.accentColor] ?? PALETTES.sage;
+      const accent = dark ? palette.accentDark : palette.accentLight;
+      const accentSoft = dark ? palette.accentSoftDark : palette.accentSoftLight;
+      root.style.setProperty('--accent', accent);
+      root.style.setProperty('--accent-soft', accentSoft);
+      root.style.setProperty('--accent-border', `${accent}55`);
+      root.style.setProperty('--accent-glow', `${accent}2b`);
+    };
+
+    const targetIsDark = resolveDark();
+    // Skip animation if user disabled motion, ViewTransition unsupported, or effective theme didn't change
     if (
       !doc.startViewTransition ||
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      data.settings.reduceMotion ||
+      targetIsDark === isDark
     ) {
+      applyThemeDomNow();
       updateSettings({ theme: nextTheme });
       return;
     }
@@ -353,29 +435,50 @@ export default function App() {
       Math.max(y, window.innerHeight - y)
     );
 
-    const transition = doc.startViewTransition(() => {
-      document.documentElement.classList.toggle('dark', nextTheme === 'dark');
-      updateSettings({ theme: nextTheme });
-    });
+    try {
+      const transition = doc.startViewTransition(() => {
+        flushSync(() => {
+          applyThemeDomNow();
+        });
+        updateSettings({ theme: nextTheme });
+      });
 
-    transition.ready.then(() => {
-      document.documentElement.animate(
-        {
-          clipPath: [
-            `circle(0px at ${x}px ${y}px)`,
-            `circle(${maxRadius}px at ${x}px ${y}px)`
-          ]
-        },
-        {
-          duration: 460,
-          easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-          pseudoElement: '::view-transition-new(root)'
-        }
-      );
-    });
+      transition.ready
+        .then(() => {
+          document.documentElement.animate(
+            {
+              clipPath: [
+                `circle(0px at ${x}px ${y}px)`,
+                `circle(${maxRadius}px at ${x}px ${y}px)`
+              ]
+            },
+            {
+              duration: 460,
+              easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+              pseudoElement: '::view-transition-new(root)'
+            }
+          );
+        })
+        .catch(() => {});
+    } catch {
+      applyThemeDomNow();
+      updateSettings({ theme: nextTheme });
+    }
+  };
+
+  const handleToggleTheme = (event?: React.MouseEvent<HTMLButtonElement>) => {
+    const nextTheme = isDark ? 'light' : 'dark';
+    applyThemeWithTransition(nextTheme, event);
   };
 
   const handleToggleDayTask = async (task: DayTask) => {
+    // Standalone Day Tasks are permanently deleted when marked Done (with Undo toast)
+    if (!task.trackerId) {
+      await deleteDayTask(task.id);
+      pushDeletedTaskForUndo(task);
+      return;
+    }
+
     const nextCompleted = !task.completed;
     await updateDayTask({ ...task, completed: nextCompleted });
     if (task.trackerId) {
@@ -512,6 +615,9 @@ export default function App() {
                 })
               }
               onToggleDayTask={handleToggleDayTask}
+              onDeleteDayTask={async (taskId) => {
+                await deleteDayTask(taskId);
+              }}
             />
           )}
 
@@ -607,6 +713,9 @@ export default function App() {
               onUpdateSettings={async (partial) => {
                 await updateSettings(partial);
               }}
+              onChangeTheme={(theme, event) =>
+                applyThemeWithTransition(theme, event)
+              }
               onResumeTracker={async (tracker) => {
                 const todayStr = getTodayString();
                 await updateTracker(resumeTrackerOnDate(tracker, todayStr, null));
@@ -896,6 +1005,41 @@ export default function App() {
           }}
         />
       )}
+
+      {undoDeletedTasks.length > 0 && (() => {
+        const latest = undoDeletedTasks[undoDeletedTasks.length - 1];
+        return (
+          <div
+            className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[120] surface-card rounded-2xl px-4 py-2.5 shadow-2xl flex items-center gap-3 max-w-[min(460px,calc(100vw-2rem))] animate-toast-in"
+            style={{
+              border: 'var(--border-w) solid var(--accent-border)',
+              boxShadow: '0 10px 30px rgba(0, 0, 0, 0.28)'
+            }}
+          >
+            <span className="ui-label font-medium truncate">
+              {t('dayTask.completedAndDeleted', { title: latest.title })}
+              {undoDeletedTasks.length > 1 ? ` (${undoDeletedTasks.length})` : ''}
+            </span>
+            <button
+              type="button"
+              onClick={handleUndoDeletedTask}
+              className="ui-press inline-flex items-center gap-1.5 px-3 py-1 rounded-xl ui-meta font-bold accent-btn shrink-0"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>{t('common.undo')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleDismissUndoToast}
+              className="p-1 rounded-lg hover:bg-[var(--bg-hover)] shrink-0"
+              style={{ color: 'var(--text-muted)' }}
+              aria-label={t('common.close')}
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        );
+      })()}
 
       {icsError && (
         <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[70] px-4 py-2.5 rounded-xl text-xs font-semibold bg-rose-500 text-white shadow-lg animate-toast-in">

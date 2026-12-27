@@ -139,7 +139,10 @@ export class LocalJsonStore {
     const dir = path.dirname(filePath);
     this.ensureDir(dir);
     const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-    const serialized = JSON.stringify(payload, null, 2);
+    const largeDataset = Object.keys(payload.entries).length > 1000;
+    const serialized = largeDataset
+      ? JSON.stringify(payload)
+      : JSON.stringify(payload, null, 2);
     fs.writeFileSync(tmpPath, serialized, 'utf-8');
     fs.renameSync(tmpPath, filePath);
   }
@@ -496,6 +499,14 @@ export class LocalJsonStore {
         : undefined;
     const endTime =
       input.endTime && TIME_RE.test(input.endTime) ? input.endTime : undefined;
+    const previousStartTime =
+      input.previousStartTime && TIME_RE.test(input.previousStartTime)
+        ? input.previousStartTime
+        : undefined;
+    const previousEndTime =
+      input.previousEndTime && TIME_RE.test(input.previousEndTime)
+        ? input.previousEndTime
+        : undefined;
     const allDay = input.allDay || (!startTime && !endTime);
     const now = new Date().toISOString();
 
@@ -511,6 +522,8 @@ export class LocalJsonStore {
           note: input.note?.trim() || undefined,
           startTime: allDay ? undefined : startTime,
           endTime: allDay ? undefined : endTime,
+          previousStartTime: allDay ? previousStartTime : undefined,
+          previousEndTime: allDay ? previousEndTime : undefined,
           allDay,
           completed: existing.completed || Boolean(input.completed),
           palette: input.palette || existing.palette,
@@ -531,6 +544,8 @@ export class LocalJsonStore {
       note: input.note?.trim() || undefined,
       startTime: allDay ? undefined : startTime,
       endTime: allDay ? undefined : endTime,
+      previousStartTime: allDay ? previousStartTime : undefined,
+      previousEndTime: allDay ? previousEndTime : undefined,
       allDay,
       completed: Boolean(input.completed),
       palette: input.palette || this.data.profile.accentColor || 'sage',
@@ -584,6 +599,14 @@ export class LocalJsonStore {
         : undefined;
     const endTime =
       task.endTime && TIME_RE.test(task.endTime) ? task.endTime : undefined;
+    const previousStartTime =
+      task.previousStartTime && TIME_RE.test(task.previousStartTime)
+        ? task.previousStartTime
+        : undefined;
+    const previousEndTime =
+      task.previousEndTime && TIME_RE.test(task.previousEndTime)
+        ? task.previousEndTime
+        : undefined;
     const allDay = task.allDay || (!startTime && !endTime);
 
     this.data.dayTasks[idx] = {
@@ -594,6 +617,8 @@ export class LocalJsonStore {
       note: task.note?.trim() || undefined,
       startTime: allDay ? undefined : startTime,
       endTime: allDay ? undefined : endTime,
+      previousStartTime: allDay ? previousStartTime : undefined,
+      previousEndTime: allDay ? previousEndTime : undefined,
       allDay,
       completed: Boolean(task.completed),
       palette: task.palette || existing.palette,

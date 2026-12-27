@@ -305,6 +305,50 @@
   }
 }
 
+@keyframes slideInLeft {
+  from {
+    opacity: 0;
+    transform: translate3d(-20px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes slideInRight {
+  from {
+    opacity: 0;
+    transform: translate3d(20px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes popupSpring {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.93);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes taskDismiss {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(28px, 0, 0) scale(0.95);
+  }
+}
+
 @keyframes popBounce {
   0% {
     transform: scale(1);
@@ -356,7 +400,7 @@
 }
 
 .animate-modal-in {
-  animation: modalEnter 190ms var(--ease-smooth) both;
+  animation: popupSpring 210ms var(--ease-pop) both;
 }
 
 .animate-popover-in {
@@ -369,6 +413,19 @@
 
 .animate-toast-in {
   animation: toastEnter 190ms var(--ease-smooth) both;
+}
+
+.animate-slide-in-left {
+  animation: slideInLeft 210ms var(--ease-smooth) both;
+}
+
+.animate-slide-in-right {
+  animation: slideInRight 210ms var(--ease-smooth) both;
+}
+
+.animate-task-dismiss {
+  animation: taskDismiss 230ms var(--ease-smooth) forwards;
+  pointer-events: none;
 }
 
 .animate-pop {
@@ -446,26 +503,8 @@
   animation: shimmerSlide 2.8s linear infinite;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .animate-page-in,
-  .animate-tab-in,
-  .animate-card-in,
-  .animate-modal-backdrop,
-  .animate-modal-in,
-  .animate-popover-in,
-  .animate-drawer-in,
-  .animate-toast-in,
-  .animate-pop,
-  .animate-today-ring,
-  .animate-today-ring::after,
-  .animate-target-fade,
-  .progress-bar-complete {
-    animation: none !important;
-  }
-  .ui-press:active:not(:disabled) {
-    transform: none !important;
-  }
-}
+/* Note: Reduced Motion is explicitly controlled via Settings -> General (`html[data-motion='reduced']` in design-rules.css)
+ * so Windows OS battery-saver / visual-effects flags do not silently break app transitions & highlights. */
 
 /* Custom sleek scrollbars */
 ::-webkit-scrollbar {

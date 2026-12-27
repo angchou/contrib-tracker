@@ -111,7 +111,7 @@ export const IcsImportModal: React.FC<IcsImportModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="surface-card rounded-2xl w-full max-w-xl h-[560px] max-h-[88vh] flex flex-col overflow-hidden animate-modal-in"
+        className="surface-card rounded-2xl w-full max-w-2xl h-[560px] max-h-[88vh] flex flex-col overflow-hidden animate-modal-in"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}

@@ -24,7 +24,7 @@ export const TaskNotificationBanner: React.FC<TaskNotificationBannerProps> = ({
 
   return (
     <div
-      className="fixed top-4 right-4 z-[130] w-[340px] max-w-[calc(100vw-2rem)] surface-card rounded-2xl p-3.5 shadow-2xl animate-toast-in space-y-2.5"
+      className="fixed top-4 right-4 z-[130] w-[380px] max-w-[calc(100vw-2rem)] surface-card rounded-2xl p-3.5 shadow-2xl animate-toast-in space-y-2.5"
       style={{
         border: 'var(--border-w) solid var(--accent-border)',
         boxShadow: '0 12px 32px rgba(0, 0, 0, 0.28)'

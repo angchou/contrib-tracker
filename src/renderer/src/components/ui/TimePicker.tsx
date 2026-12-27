@@ -78,7 +78,7 @@ export const TimePicker: React.FC<TimePickerProps> = ({
   const updatePosition = () => {
     const rect = triggerRef.current?.getBoundingClientRect();
     if (!rect) return;
-    const popW = 204;
+    const popW = 240;
     const popH = 315;
     const margin = 8;
     const fitsBelow = rect.bottom + popH + margin <= window.innerHeight;
@@ -153,7 +153,7 @@ export const TimePicker: React.FC<TimePickerProps> = ({
             ref={popoverRef}
             onClick={(e) => e.stopPropagation()}
             onMouseDown={(e) => e.stopPropagation()}
-            className="fixed z-[120] w-[204px] surface-card rounded-2xl p-3 shadow-2xl animate-popover-in"
+            className="fixed z-[120] w-[240px] surface-card rounded-2xl p-3 shadow-2xl animate-popover-in"
             style={{
               top: pos.top,
               left: pos.left,

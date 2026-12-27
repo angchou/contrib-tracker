@@ -516,6 +516,10 @@ export function validateAndNormalizeAppData(raw: unknown): {
         ? true
         : Boolean(rawSettings.onboardingCompleted),
     reduceMotion: Boolean(rawSettings.reduceMotion),
+    tetrisOverlapLayout:
+      rawSettings.tetrisOverlapLayout === undefined
+        ? true
+        : Boolean(rawSettings.tetrisOverlapLayout),
     reminder,
     ai,
     shortcuts: normalizeShortcutsMap(rawSettings.shortcuts)
@@ -699,6 +703,14 @@ export function validateAndNormalizeAppData(raw: unknown): {
         typeof dt.endTime === 'string' && TIME_RE.test(dt.endTime)
           ? dt.endTime
           : undefined;
+      const previousStartTime =
+        typeof dt.previousStartTime === 'string' && TIME_RE.test(dt.previousStartTime)
+          ? dt.previousStartTime
+          : undefined;
+      const previousEndTime =
+        typeof dt.previousEndTime === 'string' && TIME_RE.test(dt.previousEndTime)
+          ? dt.previousEndTime
+          : undefined;
       const allDay = dt.allDay === true || (!startTime && !endTime);
       const taskLead = Number(dt.notifyLeadMinutes);
       const validTaskSoundModes: NotificationSoundMode[] = ['silent', 'chime', 'custom', 'voice'];
@@ -713,6 +725,8 @@ export function validateAndNormalizeAppData(raw: unknown): {
             : undefined,
         startTime: allDay ? undefined : startTime,
         endTime: allDay ? undefined : endTime,
+        previousStartTime: allDay ? previousStartTime : undefined,
+        previousEndTime: allDay ? previousEndTime : undefined,
         allDay,
         completed,
         palette: isPaletteId(dt.palette) ? dt.palette : 'sage',

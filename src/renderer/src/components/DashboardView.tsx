@@ -24,6 +24,7 @@ import {
   calculateGlobalStats,
   calculateTrackerStats,
   getTodayString,
+  indexDayTasksByDate,
   isTrackerDueOnDate,
   isTrackerEnded
 } from '../../../shared/aggregations';
@@ -31,6 +32,7 @@ import { isDateInBreak } from '../../../shared/holidays';
 import { getLevelColor, PALETTES } from '../../../shared/palettes';
 import { entryKey } from '../../../shared/types';
 import type { AppData, DayTask, Tracker } from '../../../shared/types';
+import { useDeferredWindowData } from '../hooks/useDeferredWindowData';
 import { CompletionRing, DashboardInsightsCard } from './DashboardCharts';
 import { ProfileAvatar } from './ProfileAvatar';
 
@@ -44,6 +46,7 @@ interface DashboardViewProps {
   onAddDayTask: (date: string) => void;
   onEditDayTask: (task: DayTask) => void;
   onToggleDayTask: (task: DayTask) => Promise<void>;
+  onDeleteDayTask?: (taskId: string) => Promise<void>;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -55,10 +58,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenEntryModal,
   onAddDayTask,
   onEditDayTask,
-  onToggleDayTask
+  onToggleDayTask,
+  onDeleteDayTask
 }) => {
   const { t } = useTranslation();
   const [year, setYear] = useState<number>(() => new Date().getFullYear());
+  const [yearDir, setYearDir] = useState<'left' | 'right'>('right');
+  const [dismissingIds, setDismissingIds] = useState<Set<string>>(() => new Set());
   const [hovered, setHovered] = useState<{
     date: string;
     done: number;
@@ -73,20 +79,38 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     [data.trackers, today]
   );
 
-  const globalStats = useMemo(
-    () => calculateGlobalStats(data.entries, data.trackers, year, today),
-    [data.entries, data.trackers, year, today]
+  const completedTrackerDates = useMemo(() => {
+    const set = new Set<string>();
+    for (const dt of data.dayTasks ?? []) {
+      if (dt.trackerId && dt.completed) {
+        set.add(entryKey(dt.trackerId, dt.date));
+      }
+    }
+    return set;
+  }, [data.dayTasks]);
+
+  const dataVersionKey = useMemo(
+    () => `${data.trackers.length}:${Object.keys(data.entries).length}:${(data.dayTasks ?? []).length}:${data.settings.weekStart}`,
+    [data.trackers, data.entries, data.dayTasks, data.settings.weekStart]
   );
 
-  const combinedMatrix = useMemo(
+  const { value: globalStats } = useDeferredWindowData(
+    `gstats:${year}`,
+    () => calculateGlobalStats(data.entries, data.trackers, year, today),
+    `${dataVersionKey}:${today}:${data.entries === data.entries ? Object.values(data.entries).reduce((s, e) => s + e.value, 0) : 0}`
+  );
+
+  const { value: combinedMatrix, isPending: isMatrixPending } = useDeferredWindowData(
+    `cmatrix:${year}:${data.settings.weekStart}`,
     () =>
       buildCombinedDayMatrix(
         year,
         data.settings.weekStart,
         data.entries,
-        data.trackers
+        data.trackers,
+        completedTrackerDates
       ),
-    [year, data.settings.weekStart, data.entries, data.trackers]
+    `${dataVersionKey}:${data.entries === data.entries ? Object.values(data.entries).reduce((s, e) => s + e.value, 0) : 0}:${completedTrackerDates.size}`
   );
 
   const monthsShort = t('monthsShort', { returnObjects: true }) as string[];
@@ -99,16 +123,48 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const totalWeeks = Math.max(1, combinedMatrix.weeks.length);
 
-  const todayDayTasks = useMemo(
+  const todayDayTasks = useMemo(() => {
+    const map = indexDayTasksByDate(data.dayTasks ?? []);
+    return [...(map.get(today) ?? [])].sort((a, b) => {
+      if (a.allDay !== b.allDay) return a.allDay ? -1 : 1;
+      return (a.startTime ?? '').localeCompare(b.startTime ?? '');
+    });
+  }, [data.dayTasks, today]);
+
+  // Dashboard Today's Tasks only lists pending tasks (or tasks animating out on completion)
+  const visibleTodayTasks = useMemo(
     () =>
-      (data.dayTasks ?? [])
-        .filter((dt) => dt.date === today)
-        .sort((a, b) => {
-          if (a.allDay !== b.allDay) return a.allDay ? -1 : 1;
-          return (a.startTime ?? '').localeCompare(b.startTime ?? '');
-        }),
-    [data.dayTasks, today]
+      todayDayTasks.filter((task) => {
+        if (dismissingIds.has(task.id)) return true;
+        const linkedDone = Boolean(
+          task.trackerId &&
+            (data.entries[entryKey(task.trackerId, today)]?.value ?? 0) > 0
+        );
+        const isDone = task.trackerId ? task.completed || linkedDone : task.completed;
+        return !isDone;
+      }),
+    [todayDayTasks, dismissingIds, data.entries, today]
   );
+
+  const handleCompleteAndDismiss = (task: DayTask) => {
+    if (dismissingIds.has(task.id)) return;
+    setDismissingIds((prev) => {
+      const next = new Set(prev);
+      next.add(task.id);
+      return next;
+    });
+    window.setTimeout(async () => {
+      try {
+        await onToggleDayTask(task);
+      } finally {
+        setDismissingIds((prev) => {
+          const next = new Set(prev);
+          next.delete(task.id);
+          return next;
+        });
+      }
+    }, 220);
+  };
 
   const activeBreaksToday = useMemo(
     () => (data.breaks ?? []).filter((b) => isDateInBreak(b, today)),
@@ -369,8 +425,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
           <div className="flex items-center elevated-box rounded-lg p-0.5 shrink-0">
             <button
-              onClick={() => setYear((y) => y - 1)}
-              className="p-1 rounded-md hover:bg-[var(--bg-hover)]"
+              onClick={() => {
+                setYearDir('left');
+                setYear((y) => y - 1);
+              }}
+              className="ui-press p-1 rounded-md hover:bg-[var(--bg-hover)]"
             >
               <ChevronLeft className="w-3.5 h-3.5" />
             </button>
@@ -378,8 +437,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               {year}
             </span>
             <button
-              onClick={() => setYear((y) => y + 1)}
-              className="p-1 rounded-md hover:bg-[var(--bg-hover)]"
+              onClick={() => {
+                setYearDir('right');
+                setYear((y) => y + 1);
+              }}
+              className="ui-press p-1 rounded-md hover:bg-[var(--bg-hover)]"
             >
               <ChevronRight className="w-3.5 h-3.5" />
             </button>
@@ -387,7 +449,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
 
         {/* Fluid width grid that fits 100% at 100%, 125%, and 150% zoom */}
-        <div className="w-full">
+        <div
+          key={year}
+          className={`w-full transition-opacity duration-150 ${
+            yearDir === 'right' ? 'animate-slide-in-right' : 'animate-slide-in-left'
+          } ${isMatrixPending ? 'opacity-65' : 'opacity-100'}`}
+        >
           {/* Month labels aligned by percentage */}
           <div className="relative h-4 mb-1 ml-7">
             {combinedMatrix.monthLabels.map((ml) => (
@@ -471,7 +538,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       {/* Row 3: 3-Column Bento Grid — shrinks on small screens, capped cleanly on tall screens */}
       <div className="flex-1 min-h-[210px] max-h-[290px] grid grid-cols-3 gap-3.5 overflow-hidden">
         {/* Column 1: 2-Tab Insights Chart (14-Day Trend / Weekday Consistency) */}
-        <div className="min-h-0 h-full">
+        <div className="min-h-0 h-full animate-slide-in-left">
           <DashboardInsightsCard data={data} />
         </div>
 
@@ -594,7 +661,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
         {/* Column 3: Today's One-Off Day Tasks */}
         <div
-          className="surface-card ui-card flex flex-col min-h-0 h-full animate-card-in"
+          className="surface-card ui-card flex flex-col min-h-0 h-full animate-slide-in-right"
           style={{ '--stagger': 6 } as React.CSSProperties}
         >
           <div className="flex items-center justify-between gap-2 mb-3 shrink-0">
@@ -639,7 +706,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           )}
 
           <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-0.5">
-            {todayDayTasks.length === 0 ? (
+            {visibleTodayTasks.length === 0 ? (
               <div
                 className="h-full flex items-center justify-center ui-label text-center px-3"
                 style={{ color: 'var(--text-muted)' }}
@@ -647,22 +714,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 {t('dashboard.noTasksToday')}
               </div>
             ) : (
-              todayDayTasks.map((task) => {
+              visibleTodayTasks.map((task) => {
                 const swatch = (PALETTES[task.palette] ?? PALETTES.sage).swatch;
-                const linkedEntryDone = Boolean(
-                  task.trackerId &&
-                    (data.entries[entryKey(task.trackerId, today)]?.value ?? 0) > 0
-                );
-                const isDone = task.trackerId
-                  ? task.completed || linkedEntryDone
-                  : task.completed;
+                const isDismissing = dismissingIds.has(task.id);
                 const isNextUp = task.id === nextUpTaskId;
                 return (
                   <div
                     key={task.id}
-                    className="flex items-center justify-between gap-2 p-2.5 rounded-xl elevated-box"
+                    className={`flex items-center justify-between gap-2 p-2.5 rounded-xl elevated-box ${
+                      isDismissing ? 'animate-task-dismiss' : ''
+                    }`}
                     style={
-                      isNextUp
+                      isNextUp && !isDismissing
                         ? { borderColor: 'var(--accent-border)' }
                         : undefined
                     }
@@ -672,7 +735,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         <Star
                           className="w-3 h-3 shrink-0"
                           style={{ color: swatch }}
-                          fill={isDone ? swatch : 'none'}
+                          fill={isDismissing ? swatch : 'none'}
                         />
                       ) : (
                         <span
@@ -684,12 +747,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         <div className="flex items-center gap-1.5 min-w-0">
                           <span
                             className={`ui-label font-semibold truncate ${
-                              isDone ? 'line-through opacity-60' : ''
+                              isDismissing ? 'line-through opacity-60' : ''
                             }`}
                           >
                             {task.title}
                           </span>
-                          {isNextUp && (
+                          {isNextUp && !isDismissing && (
                             <span className="ui-meta font-semibold px-1.5 py-0.5 rounded accent-soft-badge shrink-0 leading-none">
                               {t('dashboard.nextUp')}
                             </span>
@@ -708,15 +771,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
-                        onClick={() => onToggleDayTask(task)}
-                        className="w-6 h-6 rounded-lg border flex items-center justify-center transition-all hover:scale-105"
+                        onClick={() => handleCompleteAndDismiss(task)}
+                        className="ui-press w-6 h-6 rounded-lg border flex items-center justify-center transition-all hover:scale-105"
                         style={{
-                          backgroundColor: isDone ? swatch : 'transparent',
-                          borderColor: isDone ? swatch : 'var(--border-strong)',
-                          color: isDone ? '#ffffff' : 'var(--text-muted)'
+                          backgroundColor: isDismissing ? swatch : 'transparent',
+                          borderColor: isDismissing ? swatch : 'var(--border-strong)',
+                          color: isDismissing ? '#ffffff' : 'var(--text-muted)'
                         }}
+                        title={t('schedule.markDone')}
                       >
-                        {isDone && <Check className="w-3.5 h-3.5" />}
+                        {isDismissing && <Check className="w-3.5 h-3.5" />}
                       </button>
                       <button
                         type="button"
@@ -749,11 +813,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               color: 'var(--text-primary)'
             }}
           >
-            {t('dashboard.combinedTooltip', {
-              date: hovered.date,
-              done: hovered.done,
-              total: hovered.total
-            })}
+            {hovered.total === 0
+              ? t('dashboard.combinedTooltipEmpty', { date: hovered.date })
+              : t('dashboard.combinedTooltip', {
+                  date: hovered.date,
+                  done: hovered.done,
+                  total: hovered.total
+                })}
           </div>,
           document.body
         )}

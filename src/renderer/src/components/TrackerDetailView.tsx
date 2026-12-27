@@ -50,6 +50,7 @@ export const TrackerDetailView: React.FC<TrackerDetailViewProps> = ({
 }) => {
   const { t } = useTranslation();
   const [year, setYear] = useState<number>(() => new Date().getFullYear());
+  const [yearDir, setYearDir] = useState<'left' | 'right'>('right');
   const today = getTodayString();
   const isEnded = isTrackerEnded(tracker, today);
   const isDueToday = isTrackerDueOnDate(tracker, today);
@@ -106,8 +107,11 @@ export const TrackerDetailView: React.FC<TrackerDetailViewProps> = ({
           {/* Year switcher */}
           <div className="flex items-center elevated-box rounded-xl p-1">
             <button
-              onClick={() => setYear((y) => y - 1)}
-              className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] transition-colors"
+              onClick={() => {
+                setYearDir('left');
+                setYear((y) => y - 1);
+              }}
+              className="ui-press p-1.5 rounded-lg hover:bg-[var(--bg-hover)] transition-colors"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
@@ -115,8 +119,11 @@ export const TrackerDetailView: React.FC<TrackerDetailViewProps> = ({
               {year}
             </span>
             <button
-              onClick={() => setYear((y) => y + 1)}
-              className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] transition-colors"
+              onClick={() => {
+                setYearDir('right');
+                setYear((y) => y + 1);
+              }}
+              className="ui-press p-1.5 rounded-lg hover:bg-[var(--bg-hover)] transition-colors"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
@@ -163,7 +170,10 @@ export const TrackerDetailView: React.FC<TrackerDetailViewProps> = ({
       <StatsCards tracker={tracker} stats={stats} year={year} />
 
       {/* Active View */}
-      <div key={`${viewMode}:${year}`} className="animate-page-in">
+      <div
+        key={`${viewMode}:${year}`}
+        className={yearDir === 'right' ? 'animate-slide-in-right' : 'animate-slide-in-left'}
+      >
         {viewMode === 'day' && (
           <DayHeatmap
             tracker={tracker}

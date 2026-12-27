@@ -5,7 +5,7 @@
   },
   "onboarding": {
     "welcomeTitle": "Chào mừng đến với ContribTracker",
-    "welcomeSubtitle": "Theo dõi thói quen, sắp xếp lịch mỗi ngày và giữ chuỗi streak — hoàn toàn riêng tư trên máy bạn.",
+    "welcomeSubtitle": "Theo dõi thói quen, sắp xếp lịch mỗi ngày và giữ chuỗi streak",
     "stepProfileTitle": "Thiết lập hồ sơ của bạn",
     "stepProfileSubtitle": "Cho app biết tên của bạn và chọn phong cách yêu thích.",
     "stepReadyTitle": "Sẵn sàng bắt đầu!",
@@ -34,6 +34,7 @@
     "save": "Lưu thay đổi",
     "cancel": "Huỷ",
     "delete": "Xoá",
+    "undo": "Hoàn tác",
     "edit": "Chỉnh sửa",
     "close": "Đóng",
     "today": "Hôm nay",
@@ -92,6 +93,7 @@
     "thisWeek": "Tuần này",
     "openDetail": "Xem chi tiết",
     "combinedTooltip": "{{date}}: {{done}}/{{total}} công việc hoàn thành",
+    "combinedTooltipEmpty": "{{date}}: Không có lịch cam kết",
     "last14Days": "Hoạt động 14 ngày qua",
     "last14DaysSub": "Số công việc & task hoàn thành mỗi ngày",
     "consistency30d": "Độ đều đặn 30 ngày",
@@ -108,7 +110,12 @@
     "clickDayHint": "Click vào bất kỳ ngày nào để xem hoặc cập nhật nhanh tất cả công việc",
     "showDots": "Chấm màu task",
     "hideDots": "Ẩn chấm màu",
-    "openSidePanel": "Mở bảng bên phải"
+    "openSidePanel": "Mở bảng bên phải",
+    "legendCircle": "Tracker",
+    "legendDiamond": "Tracker Time",
+    "legendStar": "Task ngày",
+    "legendPending": "Chưa xong",
+    "legendDone": "Đã xong"
   },
   "todayView": {
     "title": "Lịch theo ngày",
@@ -161,6 +168,7 @@
     "unit": "Đơn vị đo",
     "unitPlaceholder": "việc, giờ, trang, commit...",
     "palette": "Bảng màu",
+    "vibrantPalettes": "Nổi bật",
     "pastelPalettes": "Pastel",
     "classicPalettes": "Cổ điển",
     "moreColors": "Thêm màu",
@@ -178,6 +186,7 @@
     "stepSchedule": "Lịch",
     "stepMode": "Chế độ",
     "stepColor": "Màu",
+    "stepModeColor": "Chế độ & Màu",
     "next": "Tiếp",
     "back": "Quay lại",
     "create": "Tạo",
@@ -202,6 +211,7 @@
     "startTime": "Từ giờ",
     "endTime": "Đến giờ",
     "completed": "Đã hoàn thành",
+    "completedAndDeleted": "Đã hoàn thành & xoá \"{{title}}\"",
     "color": "Màu đánh dấu",
     "editTrackerTimeTitle": "Sửa Tracker Time",
     "linkTracker": "Gắn với Tracker (tuỳ chọn)",
@@ -328,7 +338,7 @@
   },
   "profile": {
     "title": "Hồ sơ cá nhân (Local)",
-    "subtitle": "Tuỳ biến danh tính và màu sắc ứng dụng — lưu hoàn toàn trên máy bạn",
+    "subtitle": "Tuỳ biến danh tính và màu sắc ứng dụng",
     "displayName": "Tên hiển thị",
     "handle": "Định danh (@handle)",
     "bio": "Giới thiệu / Mục tiêu",
@@ -366,6 +376,8 @@
     "motionFull": "Đầy đủ (60fps)",
     "motionReduced": "Giảm hiệu ứng",
     "motionHint": "Tắt chuyển động mượt để tiết kiệm tài nguyên trên máy cấu hình thấp",
+    "tetrisOverlap": "Xếp task trùng giờ kiểu Tetris",
+    "tetrisOverlapDesc": "Tự động giãn các task trùng nhau lấp kín khoảng trống thay vì chia cột đều",
     "updatesTitle": "Cập nhật ứng dụng",
     "updateCheck": "Kiểm tra cập nhật",
     "updateChecking": "Đang kiểm tra...",
@@ -400,6 +412,15 @@
     "actionError": "Lỗi: {{error}}"
   },
   "palettes": {
+    "emerald": "Ngọc Lục Bảo",
+    "cyan": "Xanh Cyan",
+    "cobalt": "Xanh Coban",
+    "electric": "Chàm Điện",
+    "violet": "Tím Sáng",
+    "magenta": "Hồng Cánh Sen",
+    "crimson": "Đỏ Thẫm",
+    "gold": "Vàng Kim",
+    "lime": "Xanh Chanh",
     "sage": "Xanh Matcha",
     "sky": "Xanh Mây",
     "lavender": "Tím Lavender",
@@ -565,6 +586,7 @@
     "muteTaskNotify": "Tắt thông báo",
     "unmuteTaskNotify": "Bật thông báo",
     "moveToAllDay": "Chuyển sang Cả ngày",
+    "restorePreviousTime": "Khôi phục",
     "duplicateNextDay": "Nhân bản sang ngày mai"
   }
 }

@@ -4,7 +4,6 @@ import {
   Check,
   ChevronDown,
   Clock,
-  MoreHorizontal,
   Repeat,
   Star,
   Trash2,
@@ -18,14 +17,12 @@ import {
   isTrackerActiveOnDate,
   MAX_ONGOING_REPEAT_DAYS
 } from '../../../shared/aggregations';
-import {
-  CLASSIC_PALETTE_IDS,
-  PALETTES,
-  PASTEL_PALETTE_IDS
-} from '../../../shared/palettes';
+import { PALETTES } from '../../../shared/palettes';
 import type { DayTask, PaletteId, Tracker } from '../../../shared/types';
 import { DatePicker } from './ui/DatePicker';
+import { PagedColorPicker } from './ui/PagedColorPicker';
 import { TimePicker } from './ui/TimePicker';
+import { ToggleSwitch } from './ui/ToggleSwitch';
 
 export interface DayTaskSaveOptions {
   repeatOnTrackerDays?: boolean;
@@ -115,9 +112,6 @@ export const DayTaskModal: React.FC<DayTaskModalProps> = ({
   });
   const [palette, setPalette] = useState<PaletteId>(
     task?.palette ?? defaultPalette ?? 'sage'
-  );
-  const [showAllColors, setShowAllColors] = useState(
-    task ? !PASTEL_PALETTE_IDS.slice(0, 5).includes(task.palette) : false
   );
   const [saving, setSaving] = useState(false);
 
@@ -237,33 +231,13 @@ export const DayTaskModal: React.FC<DayTaskModalProps> = ({
     }
   };
 
-  const renderSwatch = (pid: PaletteId) => {
-    const swatch = PALETTES[pid].swatch;
-    const selected = palette === pid;
-    return (
-      <button
-        key={pid}
-        type="button"
-        onClick={() => setPalette(pid)}
-        className="w-7 h-7 rounded-lg transition-transform hover:scale-110 shrink-0"
-        style={{
-          backgroundColor: swatch,
-          boxShadow: selected
-            ? '0 0 0 2px var(--bg-surface), 0 0 0 4px var(--text-primary)'
-            : undefined
-        }}
-        title={t(`palettes.${pid}`)}
-      />
-    );
-  };
-
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs p-4 animate-modal-backdrop"
       onClick={onClose}
     >
       <div
-        className="surface-card ui-modal w-full max-w-md max-h-[90vh] overflow-y-auto space-y-5 animate-modal-in"
+        className="surface-card ui-modal w-full max-w-xl max-h-[90vh] overflow-y-auto space-y-5 animate-modal-in"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
@@ -611,18 +585,20 @@ export const DayTaskModal: React.FC<DayTaskModalProps> = ({
 
           {!allDay && (
             <div className="p-3 rounded-xl elevated-box space-y-2">
-              <label className="flex items-center justify-between gap-2 cursor-pointer">
+              <div
+                onClick={() => setNotifyEnabled((v) => !v)}
+                className="flex items-center justify-between gap-2 cursor-pointer"
+              >
                 <span className="ui-label font-semibold inline-flex items-center gap-1.5">
                   <Bell className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
                   {t('notifications.taskNotifyToggle')}
                 </span>
-                <input
-                  type="checkbox"
+                <ToggleSwitch
                   checked={notifyEnabled}
-                  onChange={(e) => setNotifyEnabled(e.target.checked)}
-                  className="w-4 h-4 accent-[var(--accent)] cursor-pointer"
+                  onChange={setNotifyEnabled}
+                  size="sm"
                 />
-              </label>
+              </div>
 
               {notifyEnabled && (
                 <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
@@ -658,7 +634,7 @@ export const DayTaskModal: React.FC<DayTaskModalProps> = ({
             </div>
           )}
 
-          {/* Color */}
+          {/* Color (Horizontal Paged Picker -> Zero CLS) */}
           <div className="space-y-1.5">
             <label
               className="text-xs font-semibold block"
@@ -666,20 +642,13 @@ export const DayTaskModal: React.FC<DayTaskModalProps> = ({
             >
               {t('dayTask.color')}
             </label>
-            <div className="flex flex-wrap items-center gap-2">
-              {(showAllColors
-                ? [...PASTEL_PALETTE_IDS, ...CLASSIC_PALETTE_IDS]
-                : PASTEL_PALETTE_IDS.slice(0, 5)
-              ).map(renderSwatch)}
-              <button
-                type="button"
-                onClick={() => setShowAllColors((v) => !v)}
-                className="w-7 h-7 rounded-lg elevated-box hover:bg-[var(--bg-hover)] flex items-center justify-center"
-                title={showAllColors ? t('tracker.fewerColors') : t('tracker.moreColors')}
-              >
-                <MoreHorizontal className="w-3.5 h-3.5" />
-              </button>
-            </div>
+            <PagedColorPicker
+              value={palette}
+              onChange={setPalette}
+              variant="swatch"
+              pageSize={9}
+              showLabel={false}
+            />
           </div>
 
           {/* Note */}

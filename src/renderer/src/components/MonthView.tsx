@@ -93,8 +93,9 @@ export const MonthView: React.FC<MonthViewProps> = ({
                 <div className="mt-1.5 text-xl font-display font-bold tabular-num">
                   {ms.total}
                 </div>
-                <div className="ui-meta opacity-80">
-                  {ms.activeDays}/{ms.daysInMonth} {t('common.days')}
+                <div className="ui-meta opacity-80 tabular-num">
+                  {ms.activeDays}/{ms.scheduledDays > 0 ? ms.scheduledDays : ms.daysInMonth}{' '}
+                  {t('common.days')}
                 </div>
               </button>
             );
