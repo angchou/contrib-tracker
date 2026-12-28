@@ -104,7 +104,18 @@ export default function App() {
   const [aiModalOpen, setAiModalOpen] = useState(false);
   const [activeTaskNotif, setActiveTaskNotif] =
     useState<TaskNotificationPayload | null>(null);
-  const [undoDeletedTasks, setUndoDeletedTasks] = useState<DayTask[]>([]);
+  const [undoDeletedTasks, setUndoDeletedTasks] = useState<
+    Array<{
+      task: DayTask;
+      revertedEntry?: {
+        trackerId: string;
+        date: string;
+        hadEntry: boolean;
+        previousValue: number;
+        previousNote?: string;
+      };
+    }>
+  >([]);
   const undoTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -113,8 +124,17 @@ export default function App() {
     };
   }, []);
 
-  const pushDeletedTaskForUndo = (task: DayTask) => {
-    setUndoDeletedTasks((prev) => [...prev, task]);
+  const pushDeletedTaskForUndo = (item: {
+    task: DayTask;
+    revertedEntry?: {
+      trackerId: string;
+      date: string;
+      hadEntry: boolean;
+      previousValue: number;
+      previousNote?: string;
+    };
+  }) => {
+    setUndoDeletedTasks((prev) => [...prev, item]);
     if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
     undoTimerRef.current = window.setTimeout(() => {
       setUndoDeletedTasks([]);
@@ -124,7 +144,7 @@ export default function App() {
 
   const handleUndoDeletedTask = async () => {
     if (undoDeletedTasks.length === 0) return;
-    const latest = undoDeletedTasks[undoDeletedTasks.length - 1];
+    const latestItem = undoDeletedTasks[undoDeletedTasks.length - 1];
     const remaining = undoDeletedTasks.slice(0, -1);
     setUndoDeletedTasks(remaining);
     if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
@@ -137,9 +157,11 @@ export default function App() {
       undoTimerRef.current = null;
     }
 
+    const latest = latestItem.task;
     await createDayTask({
       date: latest.date,
       title: latest.title,
+      trackerId: latest.trackerId,
       allDay: latest.allDay,
       startTime: latest.startTime,
       endTime: latest.endTime,
@@ -152,6 +174,20 @@ export default function App() {
       notifyLeadMinutes: latest.notifyLeadMinutes,
       notifySoundMode: latest.notifySoundMode
     });
+
+    if (latestItem.revertedEntry) {
+      const rev = latestItem.revertedEntry;
+      if (!rev.hadEntry) {
+        await deleteEntry(rev.trackerId, rev.date);
+      } else {
+        await upsertEntry({
+          trackerId: rev.trackerId,
+          date: rev.date,
+          value: rev.previousValue,
+          note: rev.previousNote
+        });
+      }
+    }
   };
 
   const handleDismissUndoToast = () => {
@@ -360,6 +396,48 @@ export default function App() {
     });
   };
 
+  const handleUpsertEntryWithSync = async (
+    trackerId: string,
+    date: string,
+    value: number,
+    note?: string
+  ) => {
+    const existing = data.entries[entryKey(trackerId, date)];
+    await upsertEntry({ trackerId, date, value, note });
+
+    const linkedTasks = (data.dayTasks ?? []).filter(
+      (dt) => dt.trackerId === trackerId && dt.date === date
+    );
+    if (linkedTasks.length === 0) return;
+
+    if (value > 0) {
+      for (let i = 0; i < linkedTasks.length; i++) {
+        const dt = linkedTasks[i];
+        await deleteDayTask(dt.id);
+        pushDeletedTaskForUndo({
+          task: dt,
+          ...(i === 0
+            ? {
+                revertedEntry: {
+                  trackerId,
+                  date,
+                  hadEntry: Boolean(existing),
+                  previousValue: existing?.value ?? 0,
+                  previousNote: existing?.note
+                }
+              }
+            : {})
+        });
+      }
+    } else {
+      for (const dt of linkedTasks) {
+        if (dt.completed) {
+          await updateDayTask({ ...dt, completed: false });
+        }
+      }
+    }
+  };
+
   const handleQuickLog = async (tracker: Tracker, date: string) => {
     const existing = data.entries[entryKey(tracker.id, date)];
     const nextVal =
@@ -369,22 +447,7 @@ export default function App() {
           : 1
         : (existing?.value ?? 0) + 1;
 
-    await upsertEntry({
-      trackerId: tracker.id,
-      date,
-      value: nextVal,
-      note: existing?.note
-    });
-
-    const linkedTasks = (data.dayTasks ?? []).filter(
-      (dt) => dt.trackerId === tracker.id && dt.date === date
-    );
-    const shouldBeCompleted = nextVal > 0;
-    for (const dt of linkedTasks) {
-      if (dt.completed !== shouldBeCompleted) {
-        await updateDayTask({ ...dt, completed: shouldBeCompleted });
-      }
-    }
+    await handleUpsertEntryWithSync(tracker.id, date, nextVal, existing?.note);
   };
 
   const applyThemeWithTransition = (
@@ -475,33 +538,43 @@ export default function App() {
     // Standalone Day Tasks are permanently deleted when marked Done (with Undo toast)
     if (!task.trackerId) {
       await deleteDayTask(task.id);
-      pushDeletedTaskForUndo(task);
+      pushDeletedTaskForUndo({ task });
       return;
     }
 
-    const nextCompleted = !task.completed;
-    await updateDayTask({ ...task, completed: nextCompleted });
-    if (task.trackerId) {
-      const tracker = data.trackers.find((tr) => tr.id === task.trackerId);
-      if (tracker) {
-        const existing = data.entries[entryKey(tracker.id, task.date)];
-        if (nextCompleted && (!existing || existing.value <= 0)) {
-          await upsertEntry({
-            trackerId: tracker.id,
-            date: task.date,
-            value: 1,
-            note: existing?.note
-          });
-        } else if (!nextCompleted && tracker.mode === 'boolean' && existing) {
-          await upsertEntry({
-            trackerId: tracker.id,
-            date: task.date,
-            value: 0,
-            note: existing.note
-          });
+    // Tracker Time: update linked tracker entry + delete the linked DayTask (with full Undo)
+    const tracker = data.trackers.find((tr) => tr.id === task.trackerId);
+    let revertedEntry:
+      | {
+          trackerId: string;
+          date: string;
+          hadEntry: boolean;
+          previousValue: number;
+          previousNote?: string;
         }
+      | undefined;
+
+    if (tracker) {
+      const existing = data.entries[entryKey(tracker.id, task.date)];
+      if (!existing || existing.value <= 0) {
+        revertedEntry = {
+          trackerId: tracker.id,
+          date: task.date,
+          hadEntry: Boolean(existing),
+          previousValue: existing?.value ?? 0,
+          previousNote: existing?.note
+        };
+        await upsertEntry({
+          trackerId: tracker.id,
+          date: task.date,
+          value: 1,
+          note: existing?.note
+        });
       }
     }
+
+    await deleteDayTask(task.id);
+    pushDeletedTaskForUndo({ task, revertedEntry });
   };
 
   const handleCycleZoom = () => {
@@ -653,9 +726,7 @@ export default function App() {
               onDeleteDayTask={async (taskId) => {
                 await deleteDayTask(taskId);
               }}
-              onUpsertEntry={async (trackerId, date, value, note) => {
-                await upsertEntry({ trackerId, date, value, note });
-              }}
+              onUpsertEntry={handleUpsertEntryWithSync}
               onOpenEntryModal={(tracker, date) =>
                 setEntryModalState({ tracker, date })
               }
@@ -671,9 +742,7 @@ export default function App() {
                 setHighlightedDate(date);
                 handleSelectPage('today');
               }}
-              onUpsertEntry={async (trackerId, date, value, note) => {
-                await upsertEntry({ trackerId, date, value, note });
-              }}
+              onUpsertEntry={handleUpsertEntryWithSync}
               onOpenFullEntry={(tracker, date) =>
                 setEntryModalState({ tracker, date })
               }
@@ -776,12 +845,12 @@ export default function App() {
           }
           onClose={() => setEntryModalState(null)}
           onSave={async (value, note) => {
-            await upsertEntry({
-              trackerId: entryModalState.tracker.id,
-              date: entryModalState.date,
+            await handleUpsertEntryWithSync(
+              entryModalState.tracker.id,
+              entryModalState.date,
               value,
               note
-            });
+            );
           }}
           onDelete={async () => {
             await deleteEntry(entryModalState.tracker.id, entryModalState.date);
@@ -794,9 +863,7 @@ export default function App() {
           date={dayDrawerDate}
           data={data}
           onClose={() => setDayDrawerDate(null)}
-          onUpsert={async (trackerId, date, value, note) => {
-            await upsertEntry({ trackerId, date, value, note });
-          }}
+          onUpsert={handleUpsertEntryWithSync}
           onOpenFullEntry={(tracker, date) => {
             setDayDrawerDate(null);
             setEntryModalState({ tracker, date });
@@ -811,9 +878,7 @@ export default function App() {
               editing: task
             });
           }}
-          onToggleDayTask={async (task) => {
-            await updateDayTask({ ...task, completed: !task.completed });
-          }}
+          onToggleDayTask={handleToggleDayTask}
         />
       )}
 
@@ -1007,7 +1072,7 @@ export default function App() {
       )}
 
       {undoDeletedTasks.length > 0 && (() => {
-        const latest = undoDeletedTasks[undoDeletedTasks.length - 1];
+        const latest = undoDeletedTasks[undoDeletedTasks.length - 1].task;
         return (
           <div
             className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[120] surface-card rounded-2xl px-4 py-2.5 shadow-2xl flex items-center gap-3 max-w-[min(460px,calc(100vw-2rem))] animate-toast-in"

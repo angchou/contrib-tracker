@@ -1362,15 +1362,23 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
                         onMouseEnter={(e) => {
                           if (!needsHoverNote || !task.note) return;
                           const rect = e.currentTarget.getBoundingClientRect();
+                          const tipW = 256;
+                          const gap = 10;
+                          const margin = 12;
+                          const fitsRight = rect.right + gap + tipW <= window.innerWidth - margin;
+                          const x = fitsRight
+                            ? rect.right + gap
+                            : Math.max(margin, rect.left - tipW - gap);
+                          const y = Math.min(
+                            window.innerHeight - 120,
+                            Math.max(margin, rect.top)
+                          );
                           setHoveredNoteTip({
                             title: task.title,
                             timeLabel,
                             note: task.note,
-                            x: Math.min(
-                              window.innerWidth - 130,
-                              Math.max(130, rect.left + rect.width / 2)
-                            ),
-                            y: rect.top
+                            x,
+                            y
                           });
                         }}
                         onMouseLeave={() => {
@@ -1637,8 +1645,7 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
             className="fixed z-[125] pointer-events-none w-64 p-2.5 rounded-xl surface-card shadow-xl animate-popover-in space-y-1"
             style={{
               left: hoveredNoteTip.x,
-              top: Math.max(12, hoveredNoteTip.y - 8),
-              transform: 'translate(-50%, -100%)',
+              top: hoveredNoteTip.y,
               border: 'var(--border-w) solid var(--border-strong)'
             }}
           >

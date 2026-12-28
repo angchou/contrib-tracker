@@ -157,6 +157,7 @@ export const DayDetailDrawer: React.FC<DayDetailDrawerProps> = ({
                           borderColor: isDone ? swatch : 'var(--border-strong)',
                           color: isDone ? '#ffffff' : 'var(--text-primary)'
                         }}
+                        title={t('schedule.markDone')}
                       >
                         <Check className="w-3.5 h-3.5" />
                         {isDone ? t('common.done') : t('common.notDone')}
