@@ -15,6 +15,7 @@ import {
   Plus,
   Sparkles,
   Star,
+  Target,
   X
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -32,6 +33,7 @@ import {
 import { PALETTES } from '../../../shared/palettes';
 import { entryKey } from '../../../shared/types';
 import type { AppData, DayTask, Tracker } from '../../../shared/types';
+import { playCompletionSound } from '../utils/notificationSound';
 
 interface OverallCalendarViewProps {
   data: AppData;
@@ -47,9 +49,15 @@ interface OverallCalendarViewProps {
   onAddDayTask: (date: string) => void;
   onEditDayTask: (task: DayTask) => void;
   onToggleDayTask: (task: DayTask) => Promise<void>;
+  onFocusTask?: (task: DayTask) => void;
+  onFocusTracker?: (tracker: Tracker, date: string) => void;
   onToggleShowDots: () => void;
   onOpenBreaks: () => void;
   onImportIcs: () => Promise<void>;
+  morphingTrackerKeys?: ReadonlySet<string>;
+  onMorphTrackerChange?: (key: string, active: boolean) => void;
+  completingDayTaskIds?: ReadonlySet<string>;
+  onCompletingDayTaskChange?: (taskId: string, active: boolean) => void;
 }
 
 interface PopoverState {
@@ -72,9 +80,15 @@ export const OverallCalendarView: React.FC<OverallCalendarViewProps> = ({
   onAddDayTask,
   onEditDayTask,
   onToggleDayTask,
+  onFocusTask,
+  onFocusTracker,
   onToggleShowDots,
   onOpenBreaks,
-  onImportIcs
+  onImportIcs,
+  morphingTrackerKeys,
+  onMorphTrackerChange,
+  completingDayTaskIds,
+  onCompletingDayTaskChange
 }) => {
   const { t } = useTranslation();
   const showDots = data.settings.showCalendarDots ?? true;
@@ -95,6 +109,93 @@ export const OverallCalendarView: React.FC<OverallCalendarViewProps> = ({
   } | null>(null);
   const [popover, setPopover] = useState<PopoverState | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
+  const [waveState, setWaveState] = useState<{ date: string; seq: number } | null>(null);
+  const waveTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (waveTimerRef.current) window.clearTimeout(waveTimerRef.current);
+    };
+  }, []);
+  const popoverItemOrderRef = useRef<{ date: string; keys: string[] }>({
+    date: '',
+    keys: []
+  });
+  const [completingTaskMap, setCompletingTaskMap] = useState<
+    Record<string, 'exit' | 'collapse' | 'morph'>
+  >({});
+  const [morphingCellKeys, setMorphingCellKeys] = useState<Set<string>>(() => new Set());
+  const completeTimersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    return () => {
+      for (const id of completeTimersRef.current) window.clearTimeout(id);
+      completeTimersRef.current = [];
+    };
+  }, []);
+
+  const handleCompletePopoverTask = (task: DayTask) => {
+    if (completingTaskMap[task.id]) return;
+    playCompletionSound(data.settings.reminder.sound);
+
+    // Tracker Time: true in-place Star -> filled Circle morph (same React key `tr:<id>`, zero unmount!)
+    if (task.trackerId) {
+      const cellKey = entryKey(task.trackerId, task.date);
+      setCompletingTaskMap((prev) => ({ ...prev, [task.id]: 'morph' }));
+      setMorphingCellKeys((prev) => {
+        const next = new Set(prev);
+        next.add(cellKey);
+        return next;
+      });
+      onMorphTrackerChange?.(cellKey, true);
+
+      const tCommit = window.setTimeout(async () => {
+        try {
+          await onToggleDayTask(task);
+        } finally {
+          setCompletingTaskMap((prev) => {
+            const next = { ...prev };
+            delete next[task.id];
+            return next;
+          });
+          setMorphingCellKeys((prev) => {
+            const next = new Set(prev);
+            next.delete(cellKey);
+            return next;
+          });
+          onMorphTrackerChange?.(cellKey, false);
+        }
+      }, 480);
+
+      completeTimersRef.current.push(tCommit);
+      return;
+    }
+
+    // Standalone Day Task: fill sweep -> gentle slide -> collapse upward
+    setCompletingTaskMap((prev) => ({ ...prev, [task.id]: 'exit' }));
+    onCompletingDayTaskChange?.(task.id, true);
+
+    const tCollapse = window.setTimeout(() => {
+      setCompletingTaskMap((prev) =>
+        prev[task.id] ? { ...prev, [task.id]: 'collapse' } : prev
+      );
+    }, 240);
+
+    const tDone = window.setTimeout(async () => {
+      try {
+        await onToggleDayTask(task);
+      } finally {
+        setCompletingTaskMap((prev) => {
+          const next = { ...prev };
+          delete next[task.id];
+          return next;
+        });
+        onCompletingDayTaskChange?.(task.id, false);
+      }
+    }, 490);
+
+    completeTimersRef.current.push(tCollapse, tDone);
+  };
 
   const dayTasksByDate = useMemo(() => {
     const map = new Map<string, DayTask[]>();
@@ -253,6 +354,12 @@ export const OverallCalendarView: React.FC<OverallCalendarViewProps> = ({
     dueCount: number
   ) => {
     setHoveredDot(null);
+    setWaveState({ date, seq: Date.now() });
+    if (waveTimerRef.current) window.clearTimeout(waveTimerRef.current);
+    waveTimerRef.current = window.setTimeout(() => {
+      setWaveState(null);
+      waveTimerRef.current = null;
+    }, 900);
     if (e.shiftKey) {
       setPopover(null);
       onOpenDaySchedule(date);
@@ -665,88 +772,159 @@ export const OverallCalendarView: React.FC<OverallCalendarViewProps> = ({
                   </div>
                 )}
 
-                {/* Colored markers: circle (tracker), star (tracker time merged), diamond (standalone day task) */}
+                {/* Colored markers: circle (tracker) & star (tracker time) unified in stable tracker order, then diamond (standalone day task) */}
                 {showDots && totalItems > 0 && (
                   <div className="flex flex-wrap items-center gap-1.5 mt-3 w-full">
-                    {circleTrackers.map(({ tracker, completed }) => {
-                      const swatch = (PALETTES[tracker.palette] ?? PALETTES.sage).swatch;
+                    {(() => {
+                      const trackerIndexMap = new Map(
+                        activeTrackers.map((tr, i) => [tr.id, i])
+                      );
+                      const unifiedDots: Array<
+                        | { kind: 'circle'; order: number; tracker: Tracker; completed: boolean }
+                        | { kind: 'star'; order: number; task: DayTask }
+                      > = [
+                        ...circleTrackers.map(({ tracker, completed }) => ({
+                          kind: 'circle' as const,
+                          order: trackerIndexMap.get(tracker.id) ?? 9999,
+                          tracker,
+                          completed
+                        })),
+                        ...trackerTimeTasks.map((task) => ({
+                          kind: 'star' as const,
+                          order: task.trackerId
+                            ? trackerIndexMap.get(task.trackerId) ?? 9999
+                            : 9999,
+                          task
+                        }))
+                      ];
+                      unifiedDots.sort((a, b) => a.order - b.order);
 
-                      return (
-                        <span
-                          key={tracker.id}
-                          className="w-3 h-3 rounded-full shrink-0 transition-transform duration-150 hover:scale-125"
-                          style={
-                            completed
-                              ? {
+                      const isCellWaving = waveState?.date === cell.date;
+
+                      return unifiedDots.map((dot, dotIdx) => {
+                        const waveStyle = isCellWaving
+                          ? { animationDelay: `${dotIdx * 55}ms` }
+                          : undefined;
+                        if (dot.kind === 'circle') {
+                          const { tracker, completed } = dot;
+                          const swatch = (PALETTES[tracker.palette] ?? PALETTES.sage).swatch;
+                          return (
+                            <span
+                              key={`tr:${tracker.id}`}
+                              className={`inline-flex items-center justify-center w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
+                                isCellWaving ? 'animate-dot-wave' : 'hover:scale-125'
+                              }`}
+                              style={waveStyle}
+                              onMouseEnter={(e) => {
+                                const rect = e.currentTarget.getBoundingClientRect();
+                                setHoveredDot({
+                                  name: tracker.name,
+                                  color: swatch,
+                                  shape: 'circle',
+                                  x: rect.left + rect.width / 2,
+                                  y: rect.top
+                                });
+                              }}
+                              onMouseLeave={() => setHoveredDot(null)}
+                            >
+                              <span
+                                className="w-2.5 h-2.5 rounded-full"
+                                style={
+                                  completed
+                                    ? {
+                                        backgroundColor: swatch,
+                                        boxShadow: `0 0 0 2px ${swatch}2e`
+                                      }
+                                    : {
+                                        backgroundColor: 'transparent',
+                                        border: `1.5px solid ${swatch}`
+                                      }
+                                }
+                              />
+                            </span>
+                          );
+                        }
+
+                        const { task } = dot;
+                        const swatch = (PALETTES[task.palette] ?? PALETTES.sage).swatch;
+                        const entryDone = Boolean(
+                          task.trackerId &&
+                            (data.entries[entryKey(task.trackerId, cell.date)]?.value ?? 0) > 0
+                        );
+                        const isDone = task.completed || entryDone;
+                        const cellKey = task.trackerId
+                          ? entryKey(task.trackerId, cell.date)
+                          : '';
+                        const isCellMorphing = Boolean(
+                          cellKey &&
+                            (morphingCellKeys.has(cellKey) ||
+                              morphingTrackerKeys?.has(cellKey))
+                        );
+                        return (
+                          <span
+                            key={task.trackerId ? `tr:${task.trackerId}` : task.id}
+                            className={`relative inline-flex items-center justify-center w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
+                              isCellWaving && !isCellMorphing ? 'animate-dot-wave' : 'hover:scale-125'
+                            }`}
+                            style={isCellWaving && !isCellMorphing ? waveStyle : undefined}
+                            onMouseEnter={(e) => {
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              setHoveredDot({
+                                name: task.title,
+                                sub: formatTaskTime(task),
+                                color: swatch,
+                                shape: isCellMorphing ? 'circle' : 'star',
+                                x: rect.left + rect.width / 2,
+                                y: rect.top
+                              });
+                            }}
+                            onMouseLeave={() => setHoveredDot(null)}
+                          >
+                            <Star
+                              className={`w-3.5 h-3.5 ${
+                                isCellMorphing ? 'animate-star-morph-out' : ''
+                              }`}
+                              style={{ color: swatch }}
+                              fill={isDone || isCellMorphing ? swatch : 'none'}
+                              strokeWidth={2}
+                            />
+                            {isCellMorphing && (
+                              <span
+                                className="absolute w-2.5 h-2.5 rounded-full animate-circle-morph-in"
+                                style={{
                                   backgroundColor: swatch,
                                   boxShadow: `0 0 0 2px ${swatch}2e`
-                                }
-                              : {
-                                  backgroundColor: `${swatch}26`,
-                                  border: `1.5px solid ${swatch}`
-                                }
-                          }
-                          onMouseEnter={(e) => {
-                            const rect = e.currentTarget.getBoundingClientRect();
-                            setHoveredDot({
-                              name: tracker.name,
-                              color: swatch,
-                              shape: 'circle',
-                              x: rect.left + rect.width / 2,
-                              y: rect.top
-                            });
-                          }}
-                          onMouseLeave={() => setHoveredDot(null)}
-                        />
-                      );
-                    })}
+                                }}
+                              />
+                            )}
+                          </span>
+                        );
+                      });
+                    })()}
 
-                    {trackerTimeTasks.map((task) => {
+                    {standaloneDayTasks.map((task, dIdx) => {
                       const swatch = (PALETTES[task.palette] ?? PALETTES.sage).swatch;
-                      const entryDone = Boolean(
-                        task.trackerId &&
-                          (data.entries[entryKey(task.trackerId, cell.date)]?.value ?? 0) > 0
+                      const isDiamondDoneAnim = Boolean(
+                        completingTaskMap[task.id] ||
+                          completingDayTaskIds?.has(task.id)
                       );
-                      const isDone = task.completed || entryDone;
-                      return (
-                        <Star
-                          key={task.id}
-                          className="w-3.5 h-3.5 shrink-0 transition-transform duration-150 hover:scale-125"
-                          style={{ color: swatch }}
-                          fill={isDone ? swatch : `${swatch}26`}
-                          strokeWidth={2}
-                          onMouseEnter={(e) => {
-                            const rect = e.currentTarget.getBoundingClientRect();
-                            setHoveredDot({
-                              name: task.title,
-                              sub: formatTaskTime(task),
-                              color: swatch,
-                              shape: 'star',
-                              x: rect.left + rect.width / 2,
-                              y: rect.top
-                            });
-                          }}
-                          onMouseLeave={() => setHoveredDot(null)}
-                        />
-                      );
-                    })}
-
-                    {standaloneDayTasks.map((task) => {
-                      const swatch = (PALETTES[task.palette] ?? PALETTES.sage).swatch;
+                      const isCellWaving = waveState?.date === cell.date;
+                      const trackerDotCount = circleTrackers.length + trackerTimeTasks.length;
+                      const waveIdx = trackerDotCount + dIdx;
                       return (
                         <span
                           key={task.id}
-                          className="w-2.5 h-2.5 rounded-[2px] rotate-45 shrink-0 transition-transform duration-150 hover:scale-125"
+                          className={`inline-flex items-center justify-center w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
+                            isDiamondDoneAnim
+                              ? 'animate-diamond-slot-collapse pointer-events-none'
+                              : isCellWaving
+                              ? 'animate-dot-wave'
+                              : 'hover:scale-125'
+                          }`}
                           style={
-                            task.completed
-                              ? {
-                                  backgroundColor: swatch,
-                                  boxShadow: `0 0 0 2px ${swatch}2e`
-                                }
-                              : {
-                                  backgroundColor: `${swatch}26`,
-                                  border: `1.5px solid ${swatch}`
-                                }
+                            isCellWaving && !isDiamondDoneAnim
+                              ? { animationDelay: `${waveIdx * 55}ms` }
+                              : undefined
                           }
                           onMouseEnter={(e) => {
                             const rect = e.currentTarget.getBoundingClientRect();
@@ -760,7 +938,26 @@ export const OverallCalendarView: React.FC<OverallCalendarViewProps> = ({
                             });
                           }}
                           onMouseLeave={() => setHoveredDot(null)}
-                        />
+                        >
+                          <span
+                            className={`w-2.5 h-2.5 rounded-[2px] ${
+                              isDiamondDoneAnim
+                                ? 'animate-diamond-done-out'
+                                : 'rotate-45'
+                            }`}
+                            style={
+                              task.completed || isDiamondDoneAnim
+                                ? {
+                                    backgroundColor: swatch,
+                                    boxShadow: `0 0 0 2px ${swatch}2e`
+                                  }
+                                : {
+                                    backgroundColor: 'transparent',
+                                    border: `1.5px solid ${swatch}`
+                                  }
+                            }
+                          />
+                        </span>
                       );
                     })}
                   </div>
@@ -835,181 +1032,463 @@ export const OverallCalendarView: React.FC<OverallCalendarViewProps> = ({
               </div>
             </div>
 
-            <div className="space-y-2">
-              {popoverDayTasks.map((task) => {
-                const swatch = (PALETTES[task.palette] ?? PALETTES.sage).swatch;
-                const isTrackerTime = Boolean(task.trackerId);
-                const linkedEntryDone = Boolean(
-                  task.trackerId &&
-                    (data.entries[entryKey(task.trackerId, popover.date)]?.value ?? 0) > 0
-                );
-                const isDone = isTrackerTime ? task.completed || linkedEntryDone : task.completed;
+            <div className="-mx-1 px-1 py-0.5">
+              {(() => {
+                // Build unified list keyed by stable identity (`tr:<trackerId>` or `dt:<taskId>`)
+                // and lock order for the open popover session so morphing a Tracker Time
+                // NEVER moves it down to the bottom of the list.
+                const rawEntries: Array<
+                  | { key: string; kind: 'task'; task: DayTask }
+                  | { key: string; kind: 'tracker'; tracker: Tracker }
+                > = [
+                  ...popoverDayTasks.map((task) => ({
+                    key: task.trackerId ? `tr:${task.trackerId}` : `dt:${task.id}`,
+                    kind: 'task' as const,
+                    task
+                  })),
+                  ...popoverTasks.map((tracker) => ({
+                    key: `tr:${tracker.id}`,
+                    kind: 'tracker' as const,
+                    tracker
+                  }))
+                ];
 
-                return (
-                  <div
-                    key={task.id}
-                    className="flex items-center justify-between gap-2 p-2 rounded-xl elevated-box"
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      {isTrackerTime ? (
-                        <Star
-                          className="w-3.5 h-3.5 shrink-0"
-                          style={{ color: swatch }}
-                          fill={isDone ? swatch : `${swatch}26`}
-                          strokeWidth={2}
-                        />
-                      ) : (
-                        <span
-                          className="w-2.5 h-2.5 rounded-[2px] rotate-45 shrink-0"
-                          style={{ backgroundColor: swatch }}
-                        />
-                      )}
-                      <div className="min-w-0">
+                if (popoverItemOrderRef.current.date !== popover.date) {
+                  popoverItemOrderRef.current = {
+                    date: popover.date,
+                    keys: rawEntries.map((e) => e.key)
+                  };
+                } else {
+                  const existingKeys = new Set(popoverItemOrderRef.current.keys);
+                  for (const e of rawEntries) {
+                    if (!existingKeys.has(e.key)) {
+                      popoverItemOrderRef.current.keys.push(e.key);
+                      existingKeys.add(e.key);
+                    }
+                  }
+                }
+                const orderIdx = new Map(
+                  popoverItemOrderRef.current.keys.map((k, i) => [k, i])
+                );
+                rawEntries.sort(
+                  (a, b) => (orderIdx.get(a.key) ?? 9999) - (orderIdx.get(b.key) ?? 9999)
+                );
+
+                return rawEntries.map((item, idx) => {
+                  const isLastInPopover = idx === rawEntries.length - 1;
+
+                  if (item.kind === 'task') {
+                    const task = item.task;
+                    const swatch = (PALETTES[task.palette] ?? PALETTES.sage).swatch;
+                    const isTrackerTime = Boolean(task.trackerId);
+                    const linkedEntryDone = Boolean(
+                      task.trackerId &&
+                        (data.entries[entryKey(task.trackerId, popover.date)]?.value ?? 0) > 0
+                    );
+                    const isDone = isTrackerTime ? task.completed || linkedEntryDone : task.completed;
+                    const linkedTracker = task.trackerId
+                      ? data.trackers.find((tr) => tr.id === task.trackerId)
+                      : undefined;
+                    const trackerNameChanged = Boolean(
+                      linkedTracker && linkedTracker.name !== task.title
+                    );
+                    const phase = completingTaskMap[task.id];
+                    const isMorphing = phase === 'morph';
+                    const isCompleting = Boolean(phase);
+                    const isCollapsing = phase === 'collapse';
+                    const visualDone = isDone || isCompleting;
+
+                    if (isTrackerTime && task.trackerId) {
+                      return (
                         <div
-                          className={`text-xs font-semibold truncate ${
-                            isDone ? 'line-through opacity-60' : ''
-                          }`}
+                          key={item.key}
+                          style={{
+                            marginBottom: isLastInPopover ? 0 : 8
+                          }}
                         >
-                          {task.title}
+                          <div
+                            onDoubleClick={() => {
+                              setPopover(null);
+                              onFocusTask?.(task);
+                            }}
+                            className="relative flex items-center justify-between gap-2 p-2 rounded-xl elevated-box"
+                          >
+                            <div className="relative z-10 flex items-center gap-2 min-w-0 flex-1">
+                              <span className="relative inline-flex items-center justify-center w-3.5 h-3.5 shrink-0">
+                                <Star
+                                  className={`w-3.5 h-3.5 ${
+                                    isMorphing ? 'animate-star-morph-out' : ''
+                                  }`}
+                                  style={{ color: swatch }}
+                                  fill={visualDone ? swatch : 'none'}
+                                  strokeWidth={2}
+                                />
+                                {isMorphing && (
+                                  <span
+                                    className="absolute w-2.5 h-2.5 rounded-full animate-circle-morph-in"
+                                    style={{ backgroundColor: swatch }}
+                                  />
+                                )}
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                {trackerNameChanged && linkedTracker ? (
+                                  <div className="grid min-w-0">
+                                    <div
+                                      className={`col-start-1 row-start-1 text-xs font-semibold leading-4 truncate transition-opacity duration-300 ${
+                                        isMorphing ? 'opacity-0' : 'opacity-100'
+                                      } ${
+                                        visualDone && !isMorphing
+                                          ? 'line-through opacity-60'
+                                          : ''
+                                      }`}
+                                    >
+                                      {task.title}
+                                    </div>
+                                    <div
+                                      className={`col-start-1 row-start-1 text-xs font-semibold leading-4 truncate transition-opacity duration-300 ${
+                                        isMorphing ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                                      }`}
+                                    >
+                                      {linkedTracker.name}
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <div
+                                    className={`text-xs font-semibold leading-4 truncate transition-opacity ${
+                                      visualDone && !isMorphing
+                                        ? 'line-through opacity-60'
+                                        : ''
+                                    }`}
+                                  >
+                                    {task.title}
+                                  </div>
+                                )}
+                                <div
+                                  className="grid transition-[grid-template-rows,opacity] duration-300"
+                                  style={{
+                                    gridTemplateRows: isMorphing ? '0fr' : '1fr',
+                                    opacity: isMorphing ? 0 : 1,
+                                    transitionTimingFunction: 'cubic-bezier(0.22, 1, 0.36, 1)'
+                                  }}
+                                >
+                                  <div className="min-h-0 overflow-hidden">
+                                    <div
+                                      className="ui-meta inline-flex items-center gap-1 tabular-num"
+                                      style={{ color: 'var(--text-muted)' }}
+                                    >
+                                      <Clock className="w-2.5 h-2.5" />
+                                      {formatTaskTime(task)}
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="relative z-10 flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleCompletePopoverTask(task)}
+                                className="w-6 h-6 rounded-lg border flex items-center justify-center transition-all hover:scale-105"
+                                style={{
+                                  backgroundColor: visualDone ? swatch : 'transparent',
+                                  borderColor: visualDone ? swatch : 'var(--border-strong)',
+                                  color: visualDone ? '#ffffff' : 'var(--text-muted)'
+                                }}
+                                title={t('dayTask.completed')}
+                              >
+                                {visualDone && <Check className="w-3.5 h-3.5" />}
+                              </button>
+                              {onFocusTask && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setPopover(null);
+                                    onFocusTask(task);
+                                  }}
+                                  className="p-1 rounded-md hover:bg-[var(--bg-hover)]"
+                                  style={{ color: 'var(--accent)' }}
+                                  title={t('focus.action')}
+                                >
+                                  <Target className="w-3 h-3" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPopover(null);
+                                  onEditDayTask(task);
+                                }}
+                                className="p-1 rounded-md hover:bg-[var(--bg-hover)]"
+                                style={{ color: 'var(--text-secondary)' }}
+                                title={t('common.edit')}
+                              >
+                                <Pencil className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
                         </div>
-                        <div
-                          className="ui-meta inline-flex items-center gap-1 tabular-num"
-                          style={{ color: 'var(--text-muted)' }}
-                        >
-                          <Clock className="w-2.5 h-2.5" />
-                          {formatTaskTime(task)}
+                      );
+                    }
+
+                    return (
+                      <div
+                        key={item.key}
+                        className={`task-collapse-wrap is-compact ${
+                          isCollapsing ? 'is-collapsing' : ''
+                        }`}
+                        style={{
+                          marginBottom: isCollapsing || isLastInPopover ? 0 : 8
+                        }}
+                      >
+                        <div className="task-collapse-inner">
+                          <div
+                            onDoubleClick={() => {
+                              setPopover(null);
+                              onFocusTask?.(task);
+                            }}
+                            className={`relative flex items-center justify-between gap-2 p-2 rounded-xl elevated-box transition-colors ${
+                              isCompleting && !isMorphing
+                                ? 'z-20 animate-task-pop-slide-compact'
+                                : isMorphing
+                                ? 'z-20'
+                                : ''
+                            }`}
+                            style={
+                              isCompleting && !isMorphing
+                                ? { borderColor: swatch }
+                                : undefined
+                            }
+                          >
+                            {isCompleting && !isMorphing && (
+                              <span
+                                aria-hidden="true"
+                                className="pointer-events-none absolute inset-0 rounded-[inherit] overflow-hidden"
+                              >
+                                <span
+                                  className="block w-full h-full animate-task-fill-sweep"
+                                  style={{ backgroundColor: swatch }}
+                                />
+                              </span>
+                            )}
+                            <div className="relative z-10 flex items-center gap-2 min-w-0 flex-1">
+                              <span
+                                className={`inline-flex items-center justify-center w-3.5 h-3.5 shrink-0 ${
+                                  isCompleting ? 'animate-task-symbol-pop' : ''
+                                }`}
+                              >
+                                <span
+                                  className="w-2.5 h-2.5 rounded-[2px] rotate-45 shrink-0"
+                                  style={
+                                    visualDone
+                                      ? { backgroundColor: swatch }
+                                      : {
+                                          backgroundColor: 'transparent',
+                                          border: `1.5px solid ${swatch}`
+                                        }
+                                  }
+                                />
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div
+                                  className={`text-xs font-semibold leading-4 truncate transition-opacity ${
+                                    visualDone ? 'line-through opacity-60' : ''
+                                  }`}
+                                >
+                                  {task.title}
+                                </div>
+                                <div
+                                  className="ui-meta inline-flex items-center gap-1 tabular-num"
+                                  style={{ color: 'var(--text-muted)' }}
+                                >
+                                  <Clock className="w-2.5 h-2.5" />
+                                  {formatTaskTime(task)}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="relative z-10 flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleCompletePopoverTask(task)}
+                                className={`w-6 h-6 rounded-lg border flex items-center justify-center transition-all hover:scale-105 ${
+                                  isCompleting ? 'animate-task-symbol-pop' : ''
+                                }`}
+                                style={{
+                                  backgroundColor: visualDone ? swatch : 'transparent',
+                                  borderColor: visualDone ? swatch : 'var(--border-strong)',
+                                  color: visualDone ? '#ffffff' : 'var(--text-muted)'
+                                }}
+                                title={t('dayTask.completed')}
+                              >
+                                {visualDone && <Check className="w-3.5 h-3.5" />}
+                              </button>
+                              {onFocusTask && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setPopover(null);
+                                    onFocusTask(task);
+                                  }}
+                                  className="p-1 rounded-md hover:bg-[var(--bg-hover)]"
+                                  style={{ color: 'var(--accent)' }}
+                                  title={t('focus.action')}
+                                >
+                                  <Target className="w-3 h-3" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPopover(null);
+                                  onEditDayTask(task);
+                                }}
+                                className="p-1 rounded-md hover:bg-[var(--bg-hover)]"
+                                style={{ color: 'var(--text-secondary)' }}
+                                title={t('common.edit')}
+                              >
+                                <Pencil className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  const tracker = item.tracker;
+                  const entry = data.entries[entryKey(tracker.id, popover.date)];
+                  const val = entry?.value ?? 0;
+                  const swatch = (PALETTES[tracker.palette] ?? PALETTES.sage).swatch;
+
+                  return (
+                    <div
+                      key={item.key}
+                      style={{ marginBottom: isLastInPopover ? 0 : 8 }}
+                    >
+                      <div
+                        onDoubleClick={() => {
+                          const d = popover.date;
+                          setPopover(null);
+                          onFocusTracker?.(tracker, d);
+                        }}
+                        className="relative flex items-center justify-between gap-2 p-2 rounded-xl elevated-box"
+                      >
+                        <div className="relative z-10 flex items-center gap-2 min-w-0 flex-1">
+                          <span className="relative inline-flex items-center justify-center w-3.5 h-3.5 shrink-0">
+                            <span
+                              className="w-2.5 h-2.5 rounded-full"
+                              style={
+                                val > 0
+                                  ? { backgroundColor: swatch }
+                                  : {
+                                      backgroundColor: 'transparent',
+                                      border: `1.5px solid ${swatch}`
+                                    }
+                              }
+                            />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-semibold leading-4 truncate">
+                              {tracker.name}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="relative z-10 flex items-center gap-1 shrink-0">
+                          {tracker.mode === 'boolean' ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onUpsertEntry(
+                                  tracker.id,
+                                  popover.date,
+                                  val > 0 ? 0 : 1,
+                                  entry?.note
+                                )
+                              }
+                              className="w-6 h-6 rounded-lg border flex items-center justify-center transition-all hover:scale-105"
+                              style={{
+                                backgroundColor: val > 0 ? swatch : 'transparent',
+                                borderColor: val > 0 ? swatch : 'var(--border-strong)',
+                                color: val > 0 ? '#ffffff' : 'var(--text-muted)'
+                              }}
+                              title={val > 0 ? t('common.done') : t('common.yes')}
+                              aria-label={val > 0 ? t('common.done') : t('common.yes')}
+                            >
+                              {val > 0 && <Check className="w-3.5 h-3.5" />}
+                            </button>
+                          ) : (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onUpsertEntry(
+                                    tracker.id,
+                                    popover.date,
+                                    Math.max(0, val - 1),
+                                    entry?.note
+                                  )
+                                }
+                                className="p-1 rounded-md hover:bg-[var(--bg-hover)] border"
+                                style={{ borderColor: 'var(--border-subtle)' }}
+                              >
+                                <Minus className="w-3 h-3" />
+                              </button>
+                              <span className="min-w-[24px] text-center tabular-num font-bold text-xs">
+                                {val}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onUpsertEntry(
+                                    tracker.id,
+                                    popover.date,
+                                    val + 1,
+                                    entry?.note
+                                  )
+                                }
+                                className="p-1 rounded-md hover:bg-[var(--bg-hover)] border"
+                                style={{ borderColor: 'var(--border-subtle)' }}
+                              >
+                                <Plus className="w-3 h-3" />
+                              </button>
+                            </div>
+                          )}
+
+                          {onFocusTracker && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const d = popover.date;
+                                setPopover(null);
+                                onFocusTracker(tracker, d);
+                              }}
+                              className="p-1 rounded-md hover:bg-[var(--bg-hover)]"
+                              style={{ color: 'var(--accent)' }}
+                              title={t('focus.action')}
+                            >
+                              <Target className="w-3 h-3" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const d = popover.date;
+                              setPopover(null);
+                              onOpenFullEntry(tracker, d);
+                            }}
+                            className="p-1 rounded-md hover:bg-[var(--bg-hover)]"
+                            style={{ color: 'var(--text-secondary)' }}
+                            title={t('common.edit')}
+                          >
+                            <Pencil className="w-3 h-3" />
+                          </button>
                         </div>
                       </div>
                     </div>
-
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => onToggleDayTask(task)}
-                        className="w-6 h-6 rounded-lg border flex items-center justify-center transition-all hover:scale-105"
-                        style={{
-                          backgroundColor: isDone ? swatch : 'transparent',
-                          borderColor: isDone ? swatch : 'var(--border-strong)',
-                          color: isDone ? '#ffffff' : 'var(--text-muted)'
-                        }}
-                        title={t('dayTask.completed')}
-                      >
-                        {isDone && <Check className="w-3.5 h-3.5" />}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPopover(null);
-                          onEditDayTask(task);
-                        }}
-                        className="p-1 rounded-md hover:bg-[var(--bg-hover)]"
-                        style={{ color: 'var(--text-secondary)' }}
-                        title={t('common.edit')}
-                      >
-                        <Pencil className="w-3 h-3" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-
-              {popoverTasks.map((tracker) => {
-                const entry = data.entries[entryKey(tracker.id, popover.date)];
-                const val = entry?.value ?? 0;
-                const swatch = (PALETTES[tracker.palette] ?? PALETTES.sage).swatch;
-
-                return (
-                  <div
-                    key={tracker.id}
-                    className="flex items-center justify-between gap-2 p-2 rounded-xl elevated-box"
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span
-                        className="w-2.5 h-2.5 rounded-full shrink-0"
-                        style={{ backgroundColor: swatch }}
-                      />
-                      <span className="text-xs font-semibold truncate">
-                        {tracker.name}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-1 shrink-0">
-                      {tracker.mode === 'boolean' ? (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onUpsertEntry(
-                              tracker.id,
-                              popover.date,
-                              val > 0 ? 0 : 1,
-                              entry?.note
-                            )
-                          }
-                          className="px-2.5 py-1 rounded-lg text-[11px] font-semibold border flex items-center gap-1 transition-all"
-                          style={{
-                            backgroundColor: val > 0 ? swatch : 'transparent',
-                            borderColor: val > 0 ? swatch : 'var(--border-strong)',
-                            color: val > 0 ? '#ffffff' : 'var(--text-primary)'
-                          }}
-                        >
-                          <Check className="w-3 h-3" />
-                          {val > 0 ? t('common.done') : t('common.yes')}
-                        </button>
-                      ) : (
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onUpsertEntry(
-                                tracker.id,
-                                popover.date,
-                                Math.max(0, val - 1),
-                                entry?.note
-                              )
-                            }
-                            className="p-1 rounded-md hover:bg-[var(--bg-hover)] border"
-                            style={{ borderColor: 'var(--border-subtle)' }}
-                          >
-                            <Minus className="w-3 h-3" />
-                          </button>
-                          <span className="min-w-[24px] text-center tabular-num font-bold text-xs">
-                            {val}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onUpsertEntry(
-                                tracker.id,
-                                popover.date,
-                                val + 1,
-                                entry?.note
-                              )
-                            }
-                            className="p-1 rounded-md hover:bg-[var(--bg-hover)] border"
-                            style={{ borderColor: 'var(--border-subtle)' }}
-                          >
-                            <Plus className="w-3 h-3" />
-                          </button>
-                        </div>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const d = popover.date;
-                          setPopover(null);
-                          onOpenFullEntry(tracker, d);
-                        }}
-                        className="p-1 rounded-md hover:bg-[var(--bg-hover)]"
-                        style={{ color: 'var(--text-secondary)' }}
-                        title={t('common.edit')}
-                      >
-                        <Pencil className="w-3 h-3" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
+                  );
+                });
+              })()}
             </div>
           </div>,
           document.body

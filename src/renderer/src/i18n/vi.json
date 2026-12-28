@@ -20,6 +20,7 @@
     "dashboard": "Dashboard tổng",
     "today": "Lịch theo tuần",
     "calendar": "Lịch tổng hợp",
+    "focus": "Tập trung",
     "trackers": "Công việc theo dõi",
     "addTracker": "Thêm công việc",
     "settings": "Cài đặt",
@@ -112,8 +113,8 @@
     "hideDots": "Ẩn chấm màu",
     "openSidePanel": "Mở bảng bên phải",
     "legendCircle": "Tracker",
-    "legendDiamond": "Tracker Time",
-    "legendStar": "Task ngày",
+    "legendDiamond": "Task ngày",
+    "legendStar": "Tracker Time",
     "legendPending": "Chưa xong",
     "legendDone": "Đã xong"
   },
@@ -563,8 +564,11 @@
       "bell": "Chuông êm",
       "chime": "Pha lê",
       "marimba": "Marimba",
-      "ping": "Ping nhanh"
+      "ping": "Ping nhanh",
+      "mlem": "Mlem!"
     },
+    "completionSoundTitle": "Âm thanh \"Mlem!\" khi hoàn thành",
+    "completionSoundDesc": "Phát tiếng mlem retro vui tai khi xong Day Task, Tracker Time hoặc tick Tracker",
     "noAudioFile": "Chưa chọn file âm thanh",
     "chooseFile": "Chọn file",
     "voiceChimeBefore": "Phát chuông ngắn trước khi đọc",
@@ -588,5 +592,25 @@
     "moveToAllDay": "Chuyển sang Cả ngày",
     "restorePreviousTime": "Khôi phục",
     "duplicateNextDay": "Nhân bản sang ngày mai"
+  },
+  "focus": {
+    "action": "Tập trung (Focus)",
+    "countdown": "Đếm ngược",
+    "stopwatch": "Bấm giờ",
+    "start": "Bắt đầu",
+    "pause": "Tạm dừng",
+    "resume": "Tiếp tục",
+    "reset": "Đặt lại",
+    "complete": "Xong",
+    "minimize": "Thu nhỏ",
+    "expand": "Mở rộng Focus",
+    "exit": "Thoát Focus",
+    "add5m": "Thêm 5 phút",
+    "timeUp": "Hết giờ",
+    "focusing": "Đang tập trung",
+    "paused": "Đang tạm dừng",
+    "ready": "Sẵn sàng",
+    "presetMinutes": "{{minutes}}p",
+    "zenHint": "Space: Tạm dừng / Tiếp tục • M: Tắt tiếng • Esc: Thu nhỏ"
   }
 }

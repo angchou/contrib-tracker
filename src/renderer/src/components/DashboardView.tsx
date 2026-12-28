@@ -33,6 +33,7 @@ import { getLevelColor, PALETTES } from '../../../shared/palettes';
 import { entryKey } from '../../../shared/types';
 import type { AppData, DayTask, Tracker } from '../../../shared/types';
 import { useDeferredWindowData } from '../hooks/useDeferredWindowData';
+import { playCompletionSound } from '../utils/notificationSound';
 import { CompletionRing, DashboardInsightsCard } from './DashboardCharts';
 import { ProfileAvatar } from './ProfileAvatar';
 
@@ -46,6 +47,7 @@ interface DashboardViewProps {
   onAddDayTask: (date: string) => void;
   onEditDayTask: (task: DayTask) => void;
   onToggleDayTask: (task: DayTask) => Promise<void>;
+  onFocusTask?: (task: DayTask) => void;
   onDeleteDayTask?: (taskId: string) => Promise<void>;
 }
 
@@ -59,12 +61,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onAddDayTask,
   onEditDayTask,
   onToggleDayTask,
+  onFocusTask,
   onDeleteDayTask
 }) => {
   const { t } = useTranslation();
   const [year, setYear] = useState<number>(() => new Date().getFullYear());
   const [yearDir, setYearDir] = useState<'left' | 'right'>('right');
-  const [dismissingIds, setDismissingIds] = useState<Set<string>>(() => new Set());
+  const [dismissingMap, setDismissingMap] = useState<
+    Record<string, 'exit' | 'collapse'>
+  >({});
   const [hovered, setHovered] = useState<{
     date: string;
     done: number;
@@ -135,7 +140,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const visibleTodayTasks = useMemo(
     () =>
       todayDayTasks.filter((task) => {
-        if (dismissingIds.has(task.id)) return true;
+        if (dismissingMap[task.id]) return true;
         const linkedDone = Boolean(
           task.trackerId &&
             (data.entries[entryKey(task.trackerId, today)]?.value ?? 0) > 0
@@ -143,27 +148,31 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         const isDone = task.trackerId ? task.completed || linkedDone : task.completed;
         return !isDone;
       }),
-    [todayDayTasks, dismissingIds, data.entries, today]
+    [todayDayTasks, dismissingMap, data.entries, today]
   );
 
   const handleCompleteAndDismiss = (task: DayTask) => {
-    if (dismissingIds.has(task.id)) return;
-    setDismissingIds((prev) => {
-      const next = new Set(prev);
-      next.add(task.id);
-      return next;
-    });
+    if (dismissingMap[task.id]) return;
+    playCompletionSound(data.settings.reminder.sound);
+    setDismissingMap((prev) => ({ ...prev, [task.id]: 'exit' }));
+
+    window.setTimeout(() => {
+      setDismissingMap((prev) =>
+        prev[task.id] ? { ...prev, [task.id]: 'collapse' } : prev
+      );
+    }, 240);
+
     window.setTimeout(async () => {
       try {
         await onToggleDayTask(task);
       } finally {
-        setDismissingIds((prev) => {
-          const next = new Set(prev);
-          next.delete(task.id);
+        setDismissingMap((prev) => {
+          const next = { ...prev };
+          delete next[task.id];
           return next;
         });
       }
-    }, 220);
+    }, 490);
   };
 
   const activeBreaksToday = useMemo(
@@ -705,7 +714,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
           )}
 
-          <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-0.5">
+          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-clip -mx-1.5 px-1.5 py-1">
             {visibleTodayTasks.length === 0 ? (
               <div
                 className="h-full flex items-center justify-center ui-label text-center px-3"
@@ -716,81 +725,132 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             ) : (
               visibleTodayTasks.map((task) => {
                 const swatch = (PALETTES[task.palette] ?? PALETTES.sage).swatch;
-                const isDismissing = dismissingIds.has(task.id);
+                const phase = dismissingMap[task.id];
+                const isDismissing = Boolean(phase);
+                const isCollapsing = phase === 'collapse';
                 const isNextUp = task.id === nextUpTaskId;
                 return (
                   <div
                     key={task.id}
-                    className={`flex items-center justify-between gap-2 p-2.5 rounded-xl elevated-box ${
-                      isDismissing ? 'animate-task-dismiss' : ''
+                    className={`task-collapse-wrap is-compact ${
+                      isCollapsing ? 'is-collapsing' : ''
                     }`}
-                    style={
-                      isNextUp && !isDismissing
-                        ? { borderColor: 'var(--accent-border)' }
-                        : undefined
-                    }
+                    style={{ marginBottom: isCollapsing ? 0 : 8 }}
                   >
-                    <div className="flex items-center gap-2 min-w-0">
-                      {task.trackerId ? (
-                        <Star
-                          className="w-3 h-3 shrink-0"
-                          style={{ color: swatch }}
-                          fill={isDismissing ? swatch : 'none'}
-                        />
-                      ) : (
-                        <span
-                          className="w-2.5 h-2.5 rounded-[2px] rotate-45 shrink-0"
-                          style={{ backgroundColor: swatch }}
-                        />
-                      )}
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 min-w-0">
+                    <div className="task-collapse-inner">
+                      <div
+                        onDoubleClick={() => onFocusTask?.(task)}
+                        className={`relative flex items-center justify-between gap-2 p-2.5 rounded-xl elevated-box transition-colors ${
+                          isDismissing ? 'z-20 animate-task-pop-slide-compact' : ''
+                        }`}
+                        style={
+                          isDismissing
+                            ? { borderColor: swatch }
+                            : isNextUp
+                            ? { borderColor: 'var(--accent-border)' }
+                            : undefined
+                        }
+                      >
+                        {isDismissing && (
                           <span
-                            className={`ui-label font-semibold truncate ${
-                              isDismissing ? 'line-through opacity-60' : ''
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-0 rounded-[inherit] overflow-hidden"
+                          >
+                            <span
+                              className="block w-full h-full animate-task-fill-sweep"
+                              style={{ backgroundColor: swatch }}
+                            />
+                          </span>
+                        )}
+                        <div className="relative z-10 flex items-center gap-2 min-w-0">
+                          <span
+                            className={`inline-flex items-center justify-center shrink-0 ${
+                              isDismissing ? 'animate-task-symbol-pop' : ''
                             }`}
                           >
-                            {task.title}
+                            {task.trackerId ? (
+                              <Star
+                                className="w-3 h-3 shrink-0"
+                                style={{ color: swatch }}
+                                fill={isDismissing ? swatch : 'none'}
+                              />
+                            ) : (
+                              <span
+                                className="w-2.5 h-2.5 rounded-[2px] rotate-45 shrink-0"
+                                style={
+                                  isDismissing
+                                    ? { backgroundColor: swatch }
+                                    : {
+                                        backgroundColor: 'transparent',
+                                        border: `1.5px solid ${swatch}`
+                                      }
+                                }
+                              />
+                            )}
                           </span>
-                          {isNextUp && !isDismissing && (
-                            <span className="ui-meta font-semibold px-1.5 py-0.5 rounded accent-soft-badge shrink-0 leading-none">
-                              {t('dashboard.nextUp')}
-                            </span>
-                          )}
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span
+                                className={`ui-label font-semibold truncate ${
+                                  isDismissing ? 'line-through opacity-60' : ''
+                                }`}
+                              >
+                                {task.title}
+                              </span>
+                              {isNextUp && !isDismissing && (
+                                <span className="ui-meta font-semibold px-1.5 py-0.5 rounded accent-soft-badge shrink-0 leading-none">
+                                  {t('dashboard.nextUp')}
+                                </span>
+                              )}
+                            </div>
+                            <div
+                              className="ui-meta inline-flex items-center gap-1 tabular-num"
+                              style={{ color: 'var(--text-secondary)' }}
+                            >
+                              <Clock className="w-2.5 h-2.5" />
+                              {formatTaskTime(task)}
+                            </div>
+                          </div>
                         </div>
-                        <div
-                          className="ui-meta inline-flex items-center gap-1 tabular-num"
-                          style={{ color: 'var(--text-secondary)' }}
-                        >
-                          <Clock className="w-2.5 h-2.5" />
-                          {formatTaskTime(task)}
+
+                        <div className="relative z-10 flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleCompleteAndDismiss(task)}
+                            className={`ui-press w-6 h-6 rounded-lg border flex items-center justify-center transition-all hover:scale-105 ${
+                              isDismissing ? 'animate-task-symbol-pop' : ''
+                            }`}
+                            style={{
+                              backgroundColor: isDismissing ? swatch : 'transparent',
+                              borderColor: isDismissing ? swatch : 'var(--border-strong)',
+                              color: isDismissing ? '#ffffff' : 'var(--text-muted)'
+                            }}
+                            title={t('schedule.markDone')}
+                          >
+                            {isDismissing && <Check className="w-3.5 h-3.5" />}
+                          </button>
+                          {onFocusTask && (
+                            <button
+                              type="button"
+                              onClick={() => onFocusTask(task)}
+                              className="p-1 rounded-md hover:bg-[var(--bg-hover)]"
+                              style={{ color: 'var(--accent)' }}
+                              title={t('focus.action')}
+                            >
+                              <Target className="w-3 h-3" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => onEditDayTask(task)}
+                            className="p-1 rounded-md hover:bg-[var(--bg-hover)]"
+                            style={{ color: 'var(--text-secondary)' }}
+                            title={t('common.edit')}
+                          >
+                            <Pencil className="w-3 h-3" />
+                          </button>
                         </div>
                       </div>
-                    </div>
-
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleCompleteAndDismiss(task)}
-                        className="ui-press w-6 h-6 rounded-lg border flex items-center justify-center transition-all hover:scale-105"
-                        style={{
-                          backgroundColor: isDismissing ? swatch : 'transparent',
-                          borderColor: isDismissing ? swatch : 'var(--border-strong)',
-                          color: isDismissing ? '#ffffff' : 'var(--text-muted)'
-                        }}
-                        title={t('schedule.markDone')}
-                      >
-                        {isDismissing && <Check className="w-3.5 h-3.5" />}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onEditDayTask(task)}
-                        className="p-1 rounded-md hover:bg-[var(--bg-hover)]"
-                        style={{ color: 'var(--text-secondary)' }}
-                        title={t('common.edit')}
-                      >
-                        <Pencil className="w-3 h-3" />
-                      </button>
                     </div>
                   </div>
                 );

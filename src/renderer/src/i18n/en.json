@@ -20,6 +20,7 @@
     "dashboard": "Dashboard",
     "today": "Weekly Schedule",
     "calendar": "Overall Calendar",
+    "focus": "Focus",
     "trackers": "Trackers",
     "addTracker": "Add Tracker",
     "settings": "Settings",
@@ -112,8 +113,8 @@
     "hideDots": "Hide dots",
     "openSidePanel": "Open side panel",
     "legendCircle": "Tracker",
-    "legendDiamond": "Tracker Time",
-    "legendStar": "Day Task",
+    "legendDiamond": "Day Task",
+    "legendStar": "Tracker Time",
     "legendPending": "Pending",
     "legendDone": "Done"
   },
@@ -563,8 +564,11 @@
       "bell": "Soft Bell",
       "chime": "Crystal",
       "marimba": "Marimba",
-      "ping": "Quick Ping"
+      "ping": "Quick Ping",
+      "mlem": "Mlem!"
     },
+    "completionSoundTitle": "Completion \"Mlem!\" SFX",
+    "completionSoundDesc": "Play a bouncy retro mlem sound when completing a Day Task, Tracker Time, or ticking a Tracker",
     "noAudioFile": "No audio file selected",
     "chooseFile": "Choose File",
     "voiceChimeBefore": "Play short chime before speaking",
@@ -588,5 +592,25 @@
     "moveToAllDay": "Move to All Day",
     "restorePreviousTime": "Restore",
     "duplicateNextDay": "Duplicate to next day"
+  },
+  "focus": {
+    "action": "Focus",
+    "countdown": "Countdown",
+    "stopwatch": "Stopwatch",
+    "start": "Start",
+    "pause": "Pause",
+    "resume": "Resume",
+    "reset": "Reset",
+    "complete": "Done",
+    "minimize": "Minimize",
+    "expand": "Expand Focus",
+    "exit": "Exit Focus",
+    "add5m": "+5 min",
+    "timeUp": "Time's up",
+    "focusing": "Focusing",
+    "paused": "Paused",
+    "ready": "Ready",
+    "presetMinutes": "{{minutes}}m",
+    "zenHint": "Space: Pause / Resume • M: Mute • Esc: Minimize"
   }
 }

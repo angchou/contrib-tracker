@@ -384,7 +384,7 @@ export function validateAndNormalizeAppData(raw: unknown): {
     ? rawReminder.sound
     : {}) as Record<string, unknown>;
   const validSoundModes: NotificationSoundMode[] = ['silent', 'chime', 'custom', 'voice'];
-  const validChimes: BuiltinChimeId[] = ['bell', 'chime', 'marimba', 'ping'];
+  const validChimes: BuiltinChimeId[] = ['bell', 'chime', 'marimba', 'ping', 'mlem'];
   const soundMode: NotificationSoundMode = validSoundModes.includes(
     rawSound.mode as NotificationSoundMode
   )
@@ -414,7 +414,11 @@ export function validateAndNormalizeAppData(raw: unknown): {
       rawSound.voiceChimeBefore === undefined
         ? true
         : Boolean(rawSound.voiceChimeBefore),
-    voiceRate: Number.isFinite(rawRate) ? Math.min(1.4, Math.max(0.7, rawRate)) : 1
+    voiceRate: Number.isFinite(rawRate) ? Math.min(1.4, Math.max(0.7, rawRate)) : 1,
+    completionSoundEnabled:
+      rawSound.completionSoundEnabled === undefined
+        ? true
+        : Boolean(rawSound.completionSoundEnabled)
   };
   const rawLead = Number(rawReminder.defaultTaskLeadMinutes);
   const defaultTaskLeadMinutes = [0, 5, 10, 15, 30].includes(rawLead) ? rawLead : 0;

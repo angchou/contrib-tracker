@@ -8,6 +8,7 @@ import type {
 let activeAudioEl: HTMLAudioElement | null = null;
 let activeLoopTimer: number | null = null;
 let sharedAudioCtx: AudioContext | null = null;
+let lastCompletionSoundAt = 0;
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -72,7 +73,68 @@ function playTone(
   osc.stop(now + durationSec + 0.02);
 }
 
+/**
+ * Synthesizes an original playful retro-game "mlem!" (bouncy pitch-bent chirp + pop)
+ * via Web Audio API — zero external audio assets required.
+ */
+export function playMlemSound(volume = 0.75): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  const v = Math.min(1, Math.max(0, volume)) * 0.28;
+  if (v <= 0) return;
+
+  const t0 = ctx.currentTime;
+
+  // Stage 1: Quick tongue-flick upward glide ("mle-")
+  const osc1 = ctx.createOscillator();
+  const gain1 = ctx.createGain();
+  osc1.type = 'triangle';
+  osc1.frequency.setValueAtTime(290, t0);
+  osc1.frequency.exponentialRampToValueAtTime(760, t0 + 0.065);
+  osc1.frequency.exponentialRampToValueAtTime(480, t0 + 0.12);
+  gain1.gain.setValueAtTime(0.0001, t0);
+  gain1.gain.exponentialRampToValueAtTime(v, t0 + 0.015);
+  gain1.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.13);
+  osc1.connect(gain1);
+  gain1.connect(ctx.destination);
+  osc1.start(t0);
+  osc1.stop(t0 + 0.14);
+
+  // Stage 2: Cute bouncy pop ("-m!")
+  const t1 = t0 + 0.075;
+  const osc2 = ctx.createOscillator();
+  const gain2 = ctx.createGain();
+  osc2.type = 'sine';
+  osc2.frequency.setValueAtTime(520, t1);
+  osc2.frequency.exponentialRampToValueAtTime(1120, t1 + 0.055);
+  osc2.frequency.exponentialRampToValueAtTime(840, t1 + 0.105);
+  gain2.gain.setValueAtTime(0.0001, t1);
+  gain2.gain.exponentialRampToValueAtTime(v * 0.78, t1 + 0.012);
+  gain2.gain.exponentialRampToValueAtTime(0.0001, t1 + 0.115);
+  osc2.connect(gain2);
+  gain2.connect(ctx.destination);
+  osc2.start(t1);
+  osc2.stop(t1 + 0.125);
+}
+
+/**
+ * Plays the completion "mlem!" SFX immediately with a short guard so delayed
+ * post-animation callbacks never double-fire.
+ */
+export function playCompletionSound(sound?: NotificationSoundSettings): void {
+  if (sound?.completionSoundEnabled === false) return;
+  const nowMs = Date.now();
+  if (nowMs - lastCompletionSoundAt < 750) return;
+  lastCompletionSoundAt = nowMs;
+  const vol = sound?.volume ?? 0.75;
+  playMlemSound(vol);
+}
+
 export function playBuiltinChimeOnce(id: BuiltinChimeId, volume = 0.75): void {
+  if (id === 'mlem') {
+    playMlemSound(volume);
+    return;
+  }
   const ctx = getAudioContext();
   if (!ctx) return;
   const v = Math.min(1, Math.max(0, volume)) * 0.32;

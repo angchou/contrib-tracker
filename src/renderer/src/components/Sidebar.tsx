@@ -14,6 +14,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Sun,
+  Target,
   Trash2
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -33,6 +34,8 @@ interface SidebarProps {
   data: AppData;
   isDark: boolean;
   onSelectPage: (page: ActivePage, trackerId?: string) => void;
+  onOpenFocus?: () => void;
+  isFocusActive?: boolean;
   onAddTracker: () => void;
   onOpenAiPrompt: () => void;
   onOpenSettings: () => void;
@@ -51,6 +54,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   data,
   isDark,
   onSelectPage,
+  onOpenFocus,
+  isFocusActive,
   onAddTracker,
   onOpenAiPrompt,
   onOpenSettings,
@@ -216,6 +221,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <CalendarDays className="w-4 h-4 shrink-0" />
           <span className="truncate">{t('nav.calendar')}</span>
         </button>
+
+        {onOpenFocus && (
+          <button
+            onClick={onOpenFocus}
+            className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-sm font-medium transition-all ${
+              isFocusActive
+                ? 'active-nav-item pl-3.5'
+                : 'border border-transparent hover:bg-[var(--bg-elevated)]'
+            }`}
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              <Target className="w-4 h-4 shrink-0" />
+              <span className="truncate">{t('nav.focus')}</span>
+            </span>
+            {isFocusActive && (
+              <span
+                className="w-2 h-2 rounded-full animate-pulse shrink-0"
+                style={{ backgroundColor: 'var(--accent)' }}
+              />
+            )}
+          </button>
+        )}
       </div>
 
       {/* Trackers list */}

@@ -14,6 +14,7 @@ import {
   RotateCcw,
   Sparkles,
   Star,
+  Target,
   Trash2
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -46,6 +47,7 @@ interface TodayTimelineViewProps {
   onAddDayTask: (date: string, startTime?: string, endTime?: string) => void;
   onEditDayTask: (task: DayTask) => void;
   onToggleDayTask: (task: DayTask) => Promise<void>;
+  onFocusTask?: (task: DayTask) => void;
   onCreateDayTask: (
     input: Omit<DayTask, 'id' | 'createdAt' | 'updatedAt'>
   ) => Promise<void>;
@@ -127,6 +129,7 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
   onAddDayTask,
   onEditDayTask,
   onToggleDayTask,
+  onFocusTask,
   onCreateDayTask,
   onUpdateDayTask,
   onDeleteDayTask
@@ -1700,6 +1703,20 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
                 />
                 <span className="ui-meta font-bold truncate">{task.title}</span>
               </div>
+
+              {onFocusTask && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setContextMenu(null);
+                    onFocusTask(task);
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg ui-label font-medium hover:bg-[var(--bg-hover)] text-left transition-colors"
+                >
+                  <Target className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                  <span>{t('focus.action')}</span>
+                </button>
+              )}
 
               <button
                 type="button"

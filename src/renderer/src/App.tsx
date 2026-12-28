@@ -30,9 +30,20 @@ import type {
 } from '../../shared/types';
 import { createDefaultSoundSettings } from '../../shared/validation';
 import {
+  playBuiltinChimeOnce,
+  playCompletionSound,
   playNotificationSound,
   stopNotificationSound
 } from './utils/notificationSound';
+import {
+  computeTaskDefaultMinutes,
+  type FocusTarget,
+  type FocusTimerMode
+} from '../../shared/focusUtils';
+import {
+  FocusModeView,
+  type FocusSessionState
+} from './components/FocusModeView';
 import { TaskNotificationBanner } from './components/TaskNotificationBanner';
 import { AiChatWidget } from './components/AiChatWidget';
 import { BreakModal } from './components/BreakModal';
@@ -104,6 +115,13 @@ export default function App() {
   const [aiModalOpen, setAiModalOpen] = useState(false);
   const [activeTaskNotif, setActiveTaskNotif] =
     useState<TaskNotificationPayload | null>(null);
+  const [morphingTrackerKeys, setMorphingTrackerKeys] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [completingDayTaskIds, setCompletingDayTaskIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [focusSession, setFocusSession] = useState<FocusSessionState | null>(null);
   const [undoDeletedTasks, setUndoDeletedTasks] = useState<
     Array<{
       task: DayTask;
@@ -187,6 +205,187 @@ export default function App() {
           note: rev.previousNote
         });
       }
+    }
+  };
+
+  const startFocusSession = (target: FocusTarget) => {
+    setDayDrawerDate(null);
+    setFocusSession({
+      target,
+      status: 'full',
+      mode: 'stopwatch',
+      running: true,
+      startedAtMs: Date.now(),
+      elapsedBeforeMs: 0,
+      targetSeconds: target.defaultMinutes * 60,
+      notifiedTimeUp: false,
+      muted: false
+    });
+  };
+
+  const handleStartFocusTask = (task: DayTask) => {
+    const linkedTracker = task.trackerId
+      ? data?.trackers.find((tr) => tr.id === task.trackerId)
+      : undefined;
+    startFocusSession({
+      kind: 'task',
+      id: task.id,
+      title: task.title,
+      note: task.note,
+      palette: task.palette,
+      date: task.date,
+      defaultMinutes: computeTaskDefaultMinutes(task),
+      task,
+      tracker: linkedTracker
+    });
+  };
+
+  const handleOpenFreeFocus = () => {
+    if (focusSession) {
+      setFocusSession((prev) => (prev ? { ...prev, status: 'full' } : null));
+      return;
+    }
+    startFocusSession({
+      kind: 'free',
+      id: 'free-focus',
+      title: t('nav.focus'),
+      palette: data?.profile.accentColor ?? 'sage',
+      date: getTodayString(),
+      defaultMinutes: 25
+    });
+  };
+
+  const handleStartFocusTracker = (tracker: Tracker, date: string) => {
+    const existing = data?.entries[entryKey(tracker.id, date)];
+    startFocusSession({
+      kind: 'tracker',
+      id: tracker.id,
+      title: tracker.name,
+      note: existing?.note || tracker.description,
+      palette: tracker.palette,
+      date,
+      defaultMinutes: 25,
+      tracker
+    });
+  };
+
+  const handleFocusToggleRun = () => {
+    setFocusSession((prev) => {
+      if (!prev) return null;
+      const now = Date.now();
+      if (prev.running && prev.startedAtMs !== null) {
+        return {
+          ...prev,
+          running: false,
+          startedAtMs: null,
+          elapsedBeforeMs: prev.elapsedBeforeMs + Math.max(0, now - prev.startedAtMs)
+        };
+      }
+      return {
+        ...prev,
+        running: true,
+        startedAtMs: now
+      };
+    });
+  };
+
+  const handleFocusReset = () => {
+    setFocusSession((prev) =>
+      prev
+        ? {
+            ...prev,
+            running: false,
+            startedAtMs: null,
+            elapsedBeforeMs: 0,
+            notifiedTimeUp: false
+          }
+        : null
+    );
+  };
+
+  const handleFocusChangeMode = (mode: FocusTimerMode) => {
+    setFocusSession((prev) =>
+      prev
+        ? {
+            ...prev,
+            mode,
+            running: false,
+            startedAtMs: null,
+            elapsedBeforeMs: 0,
+            notifiedTimeUp: false
+          }
+        : null
+    );
+  };
+
+  const handleFocusChangeTargetMinutes = (minutes: number) => {
+    setFocusSession((prev) =>
+      prev
+        ? {
+            ...prev,
+            targetSeconds: Math.max(60, minutes * 60),
+            running: false,
+            startedAtMs: null,
+            elapsedBeforeMs: 0,
+            notifiedTimeUp: false
+          }
+        : null
+    );
+  };
+
+  const handleFocusAdd5Minutes = () => {
+    setFocusSession((prev) => {
+      if (!prev) return null;
+      const now = Date.now();
+      const currentElapsedMs =
+        prev.running && prev.startedAtMs !== null
+          ? prev.elapsedBeforeMs + Math.max(0, now - prev.startedAtMs)
+          : prev.elapsedBeforeMs;
+      return {
+        ...prev,
+        targetSeconds: Math.floor(currentElapsedMs / 1000) + 300,
+        running: true,
+        startedAtMs: now,
+        elapsedBeforeMs: currentElapsedMs,
+        notifiedTimeUp: false
+      };
+    });
+  };
+
+  const handleFocusTimeUp = () => {
+    setFocusSession((prev) => {
+      if (!prev || prev.notifiedTimeUp) return prev;
+      if (!prev.muted && data) {
+        const sound = data.settings.reminder.sound;
+        playBuiltinChimeOnce(sound?.chimeId ?? 'bell', sound?.volume ?? 0.75);
+      }
+      return {
+        ...prev,
+        running: false,
+        startedAtMs: null,
+        elapsedBeforeMs: prev.targetSeconds * 1000,
+        notifiedTimeUp: true
+      };
+    });
+  };
+
+  const handleFocusComplete = async () => {
+    const active = focusSession;
+    if (!active || !data) return;
+    setFocusSession(null);
+    if (active.target.kind === 'task' && active.target.task) {
+      await handleToggleDayTask(active.target.task);
+    } else if (active.target.kind === 'tracker' && active.target.tracker) {
+      const tr = active.target.tracker;
+      const existing = data.entries[entryKey(tr.id, active.target.date)];
+      const nextVal =
+        tr.mode === 'boolean' ? 1 : Math.max(1, (existing?.value ?? 0) + 1);
+      await handleUpsertEntryWithSync(
+        tr.id,
+        active.target.date,
+        nextVal,
+        existing?.note
+      );
     }
   };
 
@@ -403,6 +602,9 @@ export default function App() {
     note?: string
   ) => {
     const existing = data.entries[entryKey(trackerId, date)];
+    if (value > (existing?.value ?? 0)) {
+      playCompletionSound(data.settings.reminder.sound);
+    }
     await upsertEntry({ trackerId, date, value, note });
 
     const linkedTasks = (data.dayTasks ?? []).filter(
@@ -535,6 +737,7 @@ export default function App() {
   };
 
   const handleToggleDayTask = async (task: DayTask) => {
+    playCompletionSound(data.settings.reminder.sound);
     // Standalone Day Tasks are permanently deleted when marked Done (with Undo toast)
     if (!task.trackerId) {
       await deleteDayTask(task.id);
@@ -619,6 +822,8 @@ export default function App() {
         data={data}
         isDark={isDark}
         onSelectPage={handleSelectPage}
+        onOpenFocus={handleOpenFreeFocus}
+        isFocusActive={Boolean(focusSession)}
         onAddTracker={() => setTrackerModalState({ open: true })}
         onOpenAiPrompt={() => setAiModalOpen((v) => !v)}
         onOpenSettings={() => {
@@ -688,6 +893,7 @@ export default function App() {
                 })
               }
               onToggleDayTask={handleToggleDayTask}
+              onFocusTask={handleStartFocusTask}
               onDeleteDayTask={async (taskId) => {
                 await deleteDayTask(taskId);
               }}
@@ -717,6 +923,7 @@ export default function App() {
                 })
               }
               onToggleDayTask={handleToggleDayTask}
+              onFocusTask={handleStartFocusTask}
               onCreateDayTask={async (input) => {
                 await createDayTask(input);
               }}
@@ -757,6 +964,8 @@ export default function App() {
                 })
               }
               onToggleDayTask={handleToggleDayTask}
+              onFocusTask={handleStartFocusTask}
+              onFocusTracker={handleStartFocusTracker}
               onToggleShowDots={() =>
                 updateSettings({
                   showCalendarDots: !(data.settings.showCalendarDots ?? true)
@@ -767,6 +976,24 @@ export default function App() {
                 handleSelectPage('settings');
               }}
               onImportIcs={handleOpenIcsImport}
+              morphingTrackerKeys={morphingTrackerKeys}
+              onMorphTrackerChange={(key, active) => {
+                setMorphingTrackerKeys((prev) => {
+                  const next = new Set(prev);
+                  if (active) next.add(key);
+                  else next.delete(key);
+                  return next;
+                });
+              }}
+              completingDayTaskIds={completingDayTaskIds}
+              onCompletingDayTaskChange={(taskId, active) => {
+                setCompletingDayTaskIds((prev) => {
+                  const next = new Set(prev);
+                  if (active) next.add(taskId);
+                  else next.delete(taskId);
+                  return next;
+                });
+              }}
             />
           )}
 
@@ -862,7 +1089,11 @@ export default function App() {
         <DayDetailDrawer
           date={dayDrawerDate}
           data={data}
-          onClose={() => setDayDrawerDate(null)}
+          onClose={() => {
+            setDayDrawerDate(null);
+            setMorphingTrackerKeys(new Set());
+            setCompletingDayTaskIds(new Set());
+          }}
           onUpsert={handleUpsertEntryWithSync}
           onOpenFullEntry={(tracker, date) => {
             setDayDrawerDate(null);
@@ -879,6 +1110,24 @@ export default function App() {
             });
           }}
           onToggleDayTask={handleToggleDayTask}
+          onFocusTask={handleStartFocusTask}
+          onFocusTracker={handleStartFocusTracker}
+          onMorphTrackerChange={(key, active) => {
+            setMorphingTrackerKeys((prev) => {
+              const next = new Set(prev);
+              if (active) next.add(key);
+              else next.delete(key);
+              return next;
+            });
+          }}
+          onCompletingDayTaskChange={(taskId, active) => {
+            setCompletingDayTaskIds((prev) => {
+              const next = new Set(prev);
+              if (active) next.add(taskId);
+              else next.delete(taskId);
+              return next;
+            });
+          }}
         />
       )}
 
@@ -1045,7 +1294,7 @@ export default function App() {
         />
       )}
 
-      {activeTaskNotif && (
+      {activeTaskNotif && focusSession?.status !== 'full' && (
         <TaskNotificationBanner
           payload={activeTaskNotif}
           onDismiss={() => {
@@ -1105,6 +1354,37 @@ export default function App() {
           </div>
         );
       })()}
+
+      {focusSession && (
+        <FocusModeView
+          session={focusSession}
+          onToggleRun={handleFocusToggleRun}
+          onReset={handleFocusReset}
+          onChangeMode={handleFocusChangeMode}
+          onChangeTargetMinutes={handleFocusChangeTargetMinutes}
+          onAdd5Minutes={handleFocusAdd5Minutes}
+          onToggleMute={() =>
+            setFocusSession((prev) =>
+              prev ? { ...prev, muted: !prev.muted } : null
+            )
+          }
+          onMinimize={() =>
+            setFocusSession((prev) =>
+              prev ? { ...prev, status: 'mini' } : null
+            )
+          }
+          onExpand={() =>
+            setFocusSession((prev) =>
+              prev ? { ...prev, status: 'full' } : null
+            )
+          }
+          onClose={() => setFocusSession(null)}
+          onComplete={() => {
+            handleFocusComplete();
+          }}
+          onTimeUp={handleFocusTimeUp}
+        />
+      )}
 
       {icsError && (
         <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[70] px-4 py-2.5 rounded-xl text-xs font-semibold bg-rose-500 text-white shadow-lg animate-toast-in">

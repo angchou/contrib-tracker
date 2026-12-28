@@ -61,7 +61,7 @@ import type {
   ZoomLevel
 } from '../../../shared/types';
 import { createDefaultSoundSettings } from '../../../shared/validation';
-import { playNotificationSound, stopNotificationSound } from '../utils/notificationSound';
+import { playMlemSound, playNotificationSound, stopNotificationSound } from '../utils/notificationSound';
 import { DeleteTrackerConfirmModal } from './DeleteTrackerConfirmModal';
 import { DatePicker } from './ui/DatePicker';
 import { TimePicker } from './ui/TimePicker';
@@ -1391,8 +1391,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <label className="ui-label font-semibold block">
                           {t('notifications.chimeStyle')}
                         </label>
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                          {(['bell', 'chime', 'marimba', 'ping'] as BuiltinChimeId[]).map(
+                        <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                          {(['bell', 'chime', 'marimba', 'ping', 'mlem'] as BuiltinChimeId[]).map(
                             (cid) => (
                               <button
                                 key={cid}
@@ -1491,6 +1491,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </div>
                       </div>
                     )}
+
+                    {/* Completion "Mlem!" SFX toggle */}
+                    <div
+                      onClick={() => {
+                        const next = sound.completionSoundEnabled === false;
+                        updateSound({ completionSoundEnabled: next });
+                        if (next) playMlemSound(sound.volume);
+                      }}
+                      className="flex items-center justify-between gap-3 p-3 rounded-xl surface-card cursor-pointer"
+                    >
+                      <div>
+                        <div className="ui-label font-semibold">
+                          {t('notifications.completionSoundTitle')}
+                        </div>
+                        <div className="ui-meta" style={{ color: 'var(--text-muted)' }}>
+                          {t('notifications.completionSoundDesc')}
+                        </div>
+                      </div>
+                      <ToggleSwitch
+                        size="sm"
+                        checked={sound.completionSoundEnabled !== false}
+                        onChange={(checked) => {
+                          updateSound({ completionSoundEnabled: checked });
+                          if (checked) playMlemSound(sound.volume);
+                        }}
+                        ariaLabel={t('notifications.completionSoundTitle')}
+                      />
+                    </div>
 
                     {sound.mode !== 'silent' && (
                       <div className="flex flex-wrap items-center justify-between gap-3 pt-1">

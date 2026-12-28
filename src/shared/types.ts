@@ -299,7 +299,7 @@ export interface UserProfile {
 }
 
 export type NotificationSoundMode = 'silent' | 'chime' | 'custom' | 'voice';
-export type BuiltinChimeId = 'bell' | 'chime' | 'marimba' | 'ping';
+export type BuiltinChimeId = 'bell' | 'chime' | 'marimba' | 'ping' | 'mlem';
 
 export interface NotificationSoundSettings {
   mode: NotificationSoundMode;
@@ -310,6 +310,7 @@ export interface NotificationSoundSettings {
   loop: boolean;
   voiceChimeBefore: boolean;
   voiceRate: number; // 0.8..1.3
+  completionSoundEnabled?: boolean;
 }
 
 export interface TaskNotificationPayload {
@@ -408,6 +409,7 @@ export interface ContributionEntry {
   date: string; // Local 'YYYY-MM-DD'
   value: number;
   note?: string;
+  focusMinutes?: number;
   updatedAt: string;
 }
 
