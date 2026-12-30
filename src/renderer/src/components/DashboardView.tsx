@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Activity,
   ArrowRight,
   CalendarCheck2,
   CalendarOff,
@@ -9,13 +10,12 @@ import {
   ChevronRight,
   Clock,
   Flame,
-  Layers,
   Pencil,
   Plus,
+  Share2,
   Sparkles,
   Star,
-  Target,
-  TrendingUp
+  Target
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -28,14 +28,31 @@ import {
   isTrackerDueOnDate,
   isTrackerEnded
 } from '../../../shared/aggregations';
+import {
+  analyzeBurnoutRisk,
+  formatHoursCompact
+} from '../../../shared/burnoutUtils';
+import {
+  calculateFocusSummary,
+  formatFocusHoursShort
+} from '../../../shared/focusUtils';
 import { isDateInBreak } from '../../../shared/holidays';
-import { getLevelColor, PALETTES } from '../../../shared/palettes';
+import { getContrastFocusColor, getLevelColor, PALETTES } from '../../../shared/palettes';
 import { entryKey } from '../../../shared/types';
 import type { AppData, DayTask, Tracker } from '../../../shared/types';
 import { useDeferredWindowData } from '../hooks/useDeferredWindowData';
 import { playCompletionSound } from '../utils/notificationSound';
-import { CompletionRing, DashboardInsightsCard } from './DashboardCharts';
+import {
+  Compact14DayBars,
+  DualTrendAreaChart,
+  HorizontalDayTimeline,
+  MiniAreaSparkline,
+  MomentumGaugeCard,
+  StatRingCard,
+  TrackerShareDonut
+} from './DashboardCharts';
 import { ProfileAvatar } from './ProfileAvatar';
+import { WorkloadPopover } from './WorkloadPopover';
 
 interface DashboardViewProps {
   data: AppData;
@@ -48,6 +65,11 @@ interface DashboardViewProps {
   onEditDayTask: (task: DayTask) => void;
   onToggleDayTask: (task: DayTask) => Promise<void>;
   onFocusTask?: (task: DayTask) => void;
+  onFocusTracker?: (tracker: Tracker, date: string) => void;
+  onOpenFocus?: () => void;
+  onOpenShareCard?: () => void;
+  onPlanBreak?: () => void;
+  onOpenDaySchedule?: (date: string) => void;
   onDeleteDayTask?: (taskId: string) => Promise<void>;
 }
 
@@ -62,11 +84,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onEditDayTask,
   onToggleDayTask,
   onFocusTask,
-  onDeleteDayTask
+  onFocusTracker,
+  onOpenFocus,
+  onOpenShareCard,
+  onPlanBreak,
+  onOpenDaySchedule
 }) => {
   const { t } = useTranslation();
   const [year, setYear] = useState<number>(() => new Date().getFullYear());
   const [yearDir, setYearDir] = useState<'left' | 'right'>('right');
+  const [trackerFilter, setTrackerFilter] = useState<'due' | 'all'>('due');
+  const [bottomLeftTab, setBottomLeftTab] = useState<'heatmap' | 'bars'>('heatmap');
+  const [workloadAnchor, setWorkloadAnchor] = useState<{
+    top: number;
+    bottom: number;
+    left: number;
+    right: number;
+    width: number;
+  } | null>(null);
   const [dismissingMap, setDismissingMap] = useState<
     Record<string, 'exit' | 'collapse'>
   >({});
@@ -79,6 +114,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   } | null>(null);
 
   const today = getTodayString();
+  const todayFormatted = useMemo(() => {
+    try {
+      return new Intl.DateTimeFormat(
+        data.settings.language === 'vi' ? 'vi-VN' : 'en-US',
+        { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }
+      ).format(new Date());
+    } catch {
+      return today;
+    }
+  }, [data.settings.language, today]);
+
   const activeTrackers = useMemo(
     () => data.trackers.filter((tr) => !tr.archived && !isTrackerEnded(tr, today)),
     [data.trackers, today]
@@ -95,14 +141,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   }, [data.dayTasks]);
 
   const dataVersionKey = useMemo(
-    () => `${data.trackers.length}:${Object.keys(data.entries).length}:${(data.dayTasks ?? []).length}:${data.settings.weekStart}`,
+    () =>
+      `${data.trackers.length}:${Object.keys(data.entries).length}:${(data.dayTasks ?? []).length}:${data.settings.weekStart}`,
     [data.trackers, data.entries, data.dayTasks, data.settings.weekStart]
+  );
+
+  const entryTotalSum = useMemo(
+    () => Object.values(data.entries).reduce((s, e) => s + e.value, 0),
+    [data.entries]
   );
 
   const { value: globalStats } = useDeferredWindowData(
     `gstats:${year}`,
     () => calculateGlobalStats(data.entries, data.trackers, year, today),
-    `${dataVersionKey}:${today}:${data.entries === data.entries ? Object.values(data.entries).reduce((s, e) => s + e.value, 0) : 0}`
+    `${dataVersionKey}:${today}:${entryTotalSum}`
   );
 
   const { value: combinedMatrix, isPending: isMatrixPending } = useDeferredWindowData(
@@ -115,7 +167,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         data.trackers,
         completedTrackerDates
       ),
-    `${dataVersionKey}:${data.entries === data.entries ? Object.values(data.entries).reduce((s, e) => s + e.value, 0) : 0}:${completedTrackerDates.size}`
+    `${dataVersionKey}:${entryTotalSum}:${completedTrackerDates.size}`
   );
 
   const monthsShort = t('monthsShort', { returnObjects: true }) as string[];
@@ -136,7 +188,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     });
   }, [data.dayTasks, today]);
 
-  // Dashboard Today's Tasks only lists pending tasks (or tasks animating out on completion)
   const visibleTodayTasks = useMemo(
     () =>
       todayDayTasks.filter((task) => {
@@ -180,20 +231,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     [data.breaks, today]
   );
 
-  const expiringSoonCount = useMemo(() => {
-    const horizon = addDays(today, 7);
-    return activeTrackers.filter(
-      (tr) => tr.endDate && tr.endDate >= today && tr.endDate <= horizon
-    ).length;
-  }, [activeTrackers, today]);
+  const focusSummary = useMemo(
+    () => calculateFocusSummary(data.focusSessions, today),
+    [data.focusSessions, today]
+  );
+
+  const burnoutEnabled = data.settings.burnoutIndicatorEnabled !== false;
+  const burnoutReport = useMemo(
+    () => analyzeBurnoutRisk(data, today),
+    [data, today]
+  );
 
   const weekRatePct = useMemo(() => {
-    const completedTrackerDates = new Set<string>();
-    for (const dt of data.dayTasks ?? []) {
-      if (dt.trackerId && dt.completed) {
-        completedTrackerDates.add(entryKey(dt.trackerId, dt.date));
-      }
-    }
     let due = 0;
     let done = 0;
     for (let i = 0; i < 7; i++) {
@@ -211,7 +260,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       }
     }
     return due > 0 ? Math.round((done / due) * 100) : 0;
-  }, [activeTrackers, data.entries, data.dayTasks, today]);
+  }, [activeTrackers, data.entries, completedTrackerDates, today]);
 
   const nextUpTaskId = useMemo(() => {
     const now = new Date();
@@ -260,16 +309,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       }
       return false;
     }).length;
+  const todayPct =
+    todayCombinedTotal > 0
+      ? Math.round((todayCombinedDone / todayCombinedTotal) * 100)
+      : 0;
+  const todayRemaining = Math.max(0, todayCombinedTotal - todayCombinedDone);
 
   const trackerMetrics = useMemo(() => {
-    const completedTrackerDates = new Set<string>();
-    for (const dt of data.dayTasks ?? []) {
-      if (dt.trackerId && dt.completed) {
-        completedTrackerDates.add(entryKey(dt.trackerId, dt.date));
-      }
-    }
-
-    return activeTrackers.map((tr) => {
+    const items = activeTrackers.map((tr) => {
       let scheduled = 0;
       let done = 0;
       for (let i = 29; i >= 0; i--) {
@@ -284,6 +331,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             done++;
           }
         }
+      }
+      const spark14: number[] = [];
+      for (let i = 13; i >= 0; i--) {
+        const d = addDays(today, -i);
+        const val = data.entries[entryKey(tr.id, d)]?.value ?? 0;
+        spark14.push(
+          val > 0 ? val : completedTrackerDates.has(entryKey(tr.id, d)) ? 1 : 0
+        );
       }
       const pct = scheduled > 0 ? Math.round((done / scheduled) * 100) : 0;
       const stats = calculateTrackerStats(data.entries, tr, year, today);
@@ -303,10 +358,41 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         todayVal,
         isDueToday,
         hasTrackerTimeToday,
+        spark14,
         swatch: (PALETTES[tr.palette] ?? PALETTES.sage).swatch
       };
     });
-  }, [activeTrackers, data.entries, data.dayTasks, todayMergedTrackerIds, today, year]);
+
+    return items.sort((a, b) => {
+      const aPending = a.isDueToday && a.todayVal === 0 ? 0 : a.isDueToday ? 1 : 2;
+      const bPending = b.isDueToday && b.todayVal === 0 ? 0 : b.isDueToday ? 1 : 2;
+      return aPending - bPending;
+    });
+  }, [activeTrackers, data.entries, completedTrackerDates, todayMergedTrackerIds, today, year]);
+
+  const consistency30Pct = useMemo(() => {
+    if (trackerMetrics.length === 0) return 0;
+    const sum = trackerMetrics.reduce((acc, m) => acc + m.pct, 0);
+    return Math.round(sum / trackerMetrics.length);
+  }, [trackerMetrics]);
+
+  // Daily focus ring scaled against a calm 60-minute daily target
+  const focusTodayPct = Math.min(
+    100,
+    Math.round((focusSummary.todaySeconds / 3600) * 100)
+  );
+  // Momentum gauge blends today's progress, 7-day rate, and 30-day consistency
+  const momentumScore = Math.round(
+    todayPct * 0.35 + weekRatePct * 0.4 + consistency30Pct * 0.25
+  );
+
+  const displayedTrackers = useMemo(
+    () =>
+      trackerFilter === 'due'
+        ? trackerMetrics.filter((m) => m.isDueToday)
+        : trackerMetrics,
+    [trackerFilter, trackerMetrics]
+  );
 
   const formatTaskTime = (task: DayTask) => {
     if (task.allDay || (!task.startTime && !task.endTime)) {
@@ -319,466 +405,255 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   };
 
   return (
-    <div className="flex flex-col gap-3.5 max-w-6xl w-full mx-auto flex-1 min-h-0 overflow-hidden">
-      {/* Row 1: Balanced Hero Banner + Compact KPIs + Today Completion Ring */}
-      <div className="hero-card ui-card flex items-center justify-between gap-4 shrink-0 animate-card-in">
-        <div className="flex items-center gap-3.5 min-w-0">
-          <ProfileAvatar profile={data.profile} size="md" />
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h1 className="text-lg font-display font-bold truncate">
-                {t('dashboard.greeting', { name: data.profile.displayName })}
-              </h1>
-              <span className="text-[11px] px-2 py-0.5 rounded-full accent-soft-badge font-semibold shrink-0">
-                {data.profile.handle}
-              </span>
-            </div>
-            <p
-              className="text-xs truncate max-w-sm mt-0.5"
-              style={{ color: 'var(--text-secondary)' }}
+    <div
+      data-tour="dashboard-main"
+      className="flex flex-col gap-2.5 max-w-6xl w-full mx-auto flex-1 min-h-0 overflow-hidden"
+    >
+      {/* Slim Header Bar */}
+      <div className="flex items-center justify-between gap-3 shrink-0 px-1">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <ProfileAvatar profile={data.profile} size="sm" />
+          <div className="min-w-0 flex items-center gap-2 flex-wrap">
+            <h1 className="text-sm font-display font-bold truncate">
+              {t('dashboard.greeting', { name: data.profile.displayName })}
+            </h1>
+            <span
+              className="ui-meta truncate capitalize"
+              style={{ color: 'var(--text-muted)' }}
             >
-              {data.profile.bio}
-            </p>
-          </div>
-        </div>
-
-        {/* Inline KPI Pills + Ring */}
-        <div className="flex items-center gap-3 shrink-0">
-          <div className="hidden sm:flex items-center gap-2">
-            <div className="px-3 py-1.5 rounded-xl elevated-box flex items-center gap-2">
-              <Sparkles className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
-              <div>
-                <div className="ui-meta leading-none" style={{ color: 'var(--text-muted)' }}>
-                  {t('dashboard.kpiActiveDays', { year })}
-                </div>
-                <div className="text-sm font-display font-bold tabular-num mt-0.5 leading-none">
-                  {globalStats.yearActiveDays}
-                </div>
-              </div>
-            </div>
-
-            <div className="px-3 py-1.5 rounded-xl elevated-box flex items-center gap-2">
-              <Flame className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
-              <div>
-                <div className="ui-meta leading-none" style={{ color: 'var(--text-muted)' }}>
-                  {t('dashboard.kpiBestStreak')}
-                </div>
-                <div className="ui-card-title font-display font-bold tabular-num mt-0.5 leading-none">
-                  {globalStats.bestStreak}d
-                </div>
-              </div>
-            </div>
-
-            <div className="px-3 py-1.5 rounded-xl elevated-box flex items-center gap-2">
-              <Target className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
-              <div>
-                <div className="ui-meta leading-none" style={{ color: 'var(--text-muted)' }}>
-                  {t('dashboard.kpiWeekRate')}
-                </div>
-                <div className="ui-card-title font-display font-bold tabular-num mt-0.5 leading-none">
-                  {weekRatePct}%
-                </div>
-              </div>
-            </div>
-
-            <div className="hidden lg:flex px-3 py-1.5 rounded-xl elevated-box items-center gap-2">
-              <Layers className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
-              <div>
-                <div className="ui-meta leading-none" style={{ color: 'var(--text-muted)' }}>
-                  {t('dashboard.kpiTotal', { year })}
-                </div>
-                <div className="ui-card-title font-display font-bold tabular-num mt-0.5 leading-none">
-                  {globalStats.totalContributionsYear}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <CompletionRing
-            done={todayCombinedDone}
-            total={todayCombinedTotal}
-            label={t('dashboard.todayProgress')}
-            size={48}
-          />
-        </div>
-      </div>
-
-      {/* Row 2: Full-Width Auto-Fitting Combined Activity Heatmap (Zero Horizontal Scroll) */}
-      <div
-        className="surface-card rounded-2xl px-5 py-3.5 shrink-0 animate-card-in"
-        style={{ '--stagger': 2 } as React.CSSProperties}
-      >
-        <div className="flex items-center justify-between gap-2 mb-2.5">
-          <div className="flex items-center gap-2 min-w-0">
-            <h2 className="font-display font-bold ui-card-title truncate">
-              {t('dashboard.combinedHeatmap')}
-            </h2>
+              • {todayFormatted}
+            </span>
             {activeBreaksToday.length > 0 && (
               <span
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full ui-meta font-semibold shrink-0"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full ui-micro font-semibold shrink-0"
                 style={{
                   backgroundColor: 'rgba(245, 158, 11, 0.14)',
                   color: '#f59e0b'
                 }}
               >
-                <CalendarOff className="w-3 h-3" />
+                <CalendarOff className="w-2.5 h-2.5" />
                 {activeBreaksToday[0].name}
               </span>
             )}
-            <span
-              className="ui-meta hidden md:inline truncate"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              {t('dashboard.combinedHeatmapSub')}
-            </span>
-          </div>
-          <div className="flex items-center elevated-box rounded-lg p-0.5 shrink-0">
-            <button
-              onClick={() => {
-                setYearDir('left');
-                setYear((y) => y - 1);
-              }}
-              className="ui-press p-1 rounded-md hover:bg-[var(--bg-hover)]"
-            >
-              <ChevronLeft className="w-3.5 h-3.5" />
-            </button>
-            <span className="px-2 text-xs tabular-num font-semibold">
-              {year}
-            </span>
-            <button
-              onClick={() => {
-                setYearDir('right');
-                setYear((y) => y + 1);
-              }}
-              className="ui-press p-1 rounded-md hover:bg-[var(--bg-hover)]"
-            >
-              <ChevronRight className="w-3.5 h-3.5" />
-            </button>
+            {burnoutEnabled && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  if (workloadAnchor) {
+                    setWorkloadAnchor(null);
+                    return;
+                  }
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setWorkloadAnchor({
+                    top: r.top,
+                    bottom: r.bottom,
+                    left: r.left,
+                    right: r.right,
+                    width: r.width
+                  });
+                }}
+                className="ui-press inline-flex items-center gap-1 px-2 py-0.5 rounded-full ui-micro font-semibold shrink-0 transition-all hover:brightness-110"
+                style={{
+                  backgroundColor:
+                    burnoutReport.tier === 'overload'
+                      ? 'rgba(244, 63, 94, 0.16)'
+                      : burnoutReport.tier === 'heavy'
+                        ? 'rgba(245, 158, 11, 0.15)'
+                        : 'rgba(16, 185, 129, 0.14)',
+                  color:
+                    burnoutReport.tier === 'overload'
+                      ? '#f43f5e'
+                      : burnoutReport.tier === 'heavy'
+                        ? '#f59e0b'
+                        : '#10b981'
+                }}
+                title={t('workload.openDetails')}
+              >
+                <Activity className="w-2.5 h-2.5" />
+                <span>{t(`workload.tier_${burnoutReport.tier}`)}</span>
+                {burnoutReport.todayMinutes > 0 && (
+                  <span className="tabular-num opacity-85">
+                    • {formatHoursCompact(burnoutReport.todayMinutes)}
+                  </span>
+                )}
+              </button>
+            )}
           </div>
         </div>
 
-        {/* Fluid width grid that fits 100% at 100%, 125%, and 150% zoom */}
-        <div
-          key={year}
-          className={`w-full transition-opacity duration-150 ${
-            yearDir === 'right' ? 'animate-slide-in-right' : 'animate-slide-in-left'
-          } ${isMatrixPending ? 'opacity-65' : 'opacity-100'}`}
-        >
-          {/* Month labels aligned by percentage */}
-          <div className="relative h-4 mb-1 ml-7">
-            {combinedMatrix.monthLabels.map((ml) => (
-              <span
-                key={ml.month}
-                className="absolute ui-micro font-medium"
-                style={{
-                  left: `${(ml.weekIndex / totalWeeks) * 100}%`,
-                  color: 'var(--text-muted)'
-                }}
-              >
-                {monthsShort[ml.month]}
-              </span>
-            ))}
-          </div>
-
-          <div className="flex items-stretch gap-1.5">
-            {/* Weekday labels */}
-            <div
-              className="w-5 shrink-0 grid grid-rows-7 gap-[3px] ui-micro font-medium select-none"
-              style={{ color: 'var(--text-muted)' }}
+        <div className="flex items-center gap-2 shrink-0">
+          {onOpenShareCard && (
+            <button
+              type="button"
+              onClick={onOpenShareCard}
+              className="ui-press p-1.5 rounded-xl elevated-box hover:bg-[var(--bg-hover)] transition-colors"
+              style={{ color: 'var(--text-secondary)' }}
+              title={t('share.button')}
+              aria-label={t('share.button')}
             >
-              {weekdays.map((wd, idx) => (
-                <div key={idx} className="flex items-center justify-end">
-                  {idx % 2 === 0 ? wd : ''}
-                </div>
-              ))}
-            </div>
-
-            {/* 52-53 week responsive columns */}
-            <div
-              className="flex-1 grid gap-[3px]"
-              style={{
-                gridTemplateColumns: `repeat(${totalWeeks}, minmax(0, 1fr))`
-              }}
+              <Share2 className="w-3.5 h-3.5" />
+            </button>
+          )}
+          {onOpenFocus && (
+            <button
+              type="button"
+              onClick={onOpenFocus}
+              className="ui-press inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl ui-label font-semibold elevated-box hover:bg-[var(--bg-hover)] transition-colors"
             >
-              {combinedMatrix.weeks.map((week, wIdx) => (
-                <div key={wIdx} className="grid grid-rows-7 gap-[3px]">
-                  {week.map((cell) => {
-                    if (!cell.inYear) {
-                      return <div key={cell.date} className="w-full aspect-square" />;
-                    }
-                    const bg = getLevelColor(
-                      data.profile.accentColor,
-                      cell.level,
-                      isDark
-                    );
-                    const isToday = cell.date === today;
-                    return (
-                      <button
-                        key={cell.date}
-                        onClick={() => onOpenDayDrawer(cell.date)}
-                        onMouseEnter={(e) => {
-                          const rect = e.currentTarget.getBoundingClientRect();
-                          setHovered({
-                            date: cell.date,
-                            done: cell.completedTrackers,
-                            total: cell.totalTrackers,
-                            x: rect.left + rect.width / 2,
-                            y: rect.top
-                          });
-                        }}
-                        onMouseLeave={() => setHovered(null)}
-                        className={`w-full aspect-square rounded-[2.5px] transition-transform duration-150 hover:scale-125 ${isToday ? 'animate-today-ring' : ''}`}
-                        style={{
-                          backgroundColor: bg,
-                          boxShadow: isToday
-                            ? '0 0 0 1.5px var(--accent)'
-                            : undefined
-                        }}
-                      />
-                    );
-                  })}
-                </div>
-              ))}
-            </div>
-          </div>
+              <Target className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+              <span>{t('dashboard.quickFocus')}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => onAddDayTask(today)}
+            className="ui-press inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl ui-label font-semibold accent-btn"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>{t('dayTask.addTask')}</span>
+          </button>
         </div>
       </div>
 
-      {/* Row 3: 3-Column Bento Grid — shrinks on small screens, capped cleanly on tall screens */}
-      <div className="flex-1 min-h-[210px] max-h-[290px] grid grid-cols-3 gap-3.5 overflow-hidden">
-        {/* Column 1: 2-Tab Insights Chart (14-Day Trend / Weekday Consistency) */}
-        <div className="min-h-0 h-full animate-slide-in-left">
-          <DashboardInsightsCard data={data} />
-        </div>
-
-        {/* Column 2: 30-Day Consistency + Quick Check-in */}
-        <div
-          className="surface-card ui-card flex flex-col min-h-0 h-full animate-card-in"
-          style={{ '--stagger': 5 } as React.CSSProperties}
-        >
-          <div className="flex items-start justify-between gap-2 mb-3 shrink-0">
-            <div className="min-w-0">
-              <h2 className="font-display font-bold text-sm truncate">
-                {t('dashboard.consistency30d')}
-              </h2>
-              <p className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
-                {t('dashboard.quickCheckin')}
-              </p>
-            </div>
-            <span className="icon-chip !w-7 !h-7 shrink-0">
-              <TrendingUp className="w-3.5 h-3.5" />
-            </span>
-          </div>
-
-          <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-0.5">
-            {trackerMetrics.map(({ tracker, pct, streak, todayVal, isDueToday, hasTrackerTimeToday, swatch }) => (
-              <div
-                key={tracker.id}
-                className="p-2.5 rounded-xl elevated-box space-y-1.5"
-              >
-                <div className="flex items-center justify-between gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => onOpenTracker(tracker.id)}
-                    className="flex items-center gap-1.5 min-w-0 text-left group"
-                  >
-                    {hasTrackerTimeToday ? (
-                      <Star
-                        className="w-3 h-3 shrink-0"
-                        style={{ color: swatch }}
-                        fill={todayVal > 0 ? swatch : 'none'}
-                      />
-                    ) : (
-                      <span
-                        className="w-2.5 h-2.5 rounded-full shrink-0"
-                        style={{ backgroundColor: swatch }}
-                      />
-                    )}
-                    <span className="text-xs font-semibold truncate group-hover:underline">
-                      {tracker.name}
-                    </span>
-                    <ArrowRight className="w-3 h-3 opacity-0 group-hover:opacity-70 transition-opacity shrink-0" />
-                  </button>
-
-                  <div className="flex items-center gap-1 shrink-0">
-                    <span
-                      className="ui-meta tabular-num inline-flex items-center gap-0.5"
-                      style={{ color: 'var(--text-secondary)' }}
-                    >
-                      <Flame className="w-3 h-3" style={{ color: swatch }} />
-                      {streak}d
-                    </span>
-                    {isDueToday && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => onOpenEntryModal(tracker, today)}
-                          className="p-1 rounded-md hover:bg-[var(--bg-hover)]"
-                          style={{ color: 'var(--text-secondary)' }}
-                          title={t('common.edit')}
-                        >
-                          <Pencil className="w-3 h-3" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onQuickLogToday(tracker)}
-                          className="px-2 py-0.5 rounded-lg text-[11px] tabular-num font-bold border flex items-center gap-0.5 transition-all hover:scale-105 active:scale-95"
-                          style={{
-                            backgroundColor: todayVal > 0 ? swatch : 'transparent',
-                            borderColor: todayVal > 0 ? swatch : 'var(--border-strong)',
-                            color: todayVal > 0 ? '#ffffff' : 'var(--text-primary)'
-                          }}
-                        >
-                          {tracker.mode === 'boolean' ? (
-                            <Check className="w-3 h-3" />
-                          ) : (
-                            <>
-                              <Plus className="w-3 h-3" />
-                              {todayVal}
-                            </>
-                          )}
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <div
-                    className="flex-1 h-1.5 rounded-full overflow-hidden"
-                    style={{ backgroundColor: 'var(--bg-surface)' }}
-                  >
-                    <div
-                      className="h-full rounded-full transition-all duration-500"
-                      style={{
-                        width: `${Math.max(pct, pct > 0 ? 4 : 0)}%`,
-                        backgroundColor: swatch
-                      }}
-                    />
-                  </div>
-                  <span
-                    className="ui-meta tabular-num font-semibold w-8 text-right"
-                    style={{ color: 'var(--text-muted)' }}
-                  >
-                    {pct}%
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Column 3: Today's One-Off Day Tasks */}
-        <div
-          className="surface-card ui-card flex flex-col min-h-0 h-full animate-slide-in-right"
-          style={{ '--stagger': 6 } as React.CSSProperties}
-        >
-          <div className="flex items-center justify-between gap-2 mb-3 shrink-0">
-            <div className="flex items-center gap-2 min-w-0">
-              <CalendarCheck2
-                className="w-4 h-4 shrink-0"
-                style={{ color: 'var(--accent)' }}
-              />
-              <h2 className="font-display font-bold text-sm truncate">
-                {t('dashboard.todayTasks')}
-              </h2>
-            </div>
-            <button
-              onClick={() => onAddDayTask(today)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold accent-btn shrink-0"
-            >
-              <Plus className="w-3 h-3" />
-              {t('dayTask.addTask')}
-            </button>
-          </div>
-
-          {(activeBreaksToday.length > 0 || expiringSoonCount > 0) && (
-            <div className="flex flex-wrap items-center gap-1.5 mb-2 shrink-0">
-              {activeBreaksToday.length > 0 && (
-                <span
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg ui-meta font-semibold"
-                  style={{
-                    backgroundColor: 'rgba(245, 158, 11, 0.14)',
-                    color: '#f59e0b'
-                  }}
-                >
-                  <CalendarOff className="w-3 h-3" />
-                  {t('dashboard.activeBreak', { name: activeBreaksToday[0].name })}
-                </span>
-              )}
-              {expiringSoonCount > 0 && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg ui-meta font-semibold accent-soft-badge">
-                  {t('dashboard.expiringSoon', { count: expiringSoonCount })}
-                </span>
-              )}
-            </div>
+      {/* Row 1: 5 Visual Stat Cards (4 Circular Rings + 1 Speedometer Gauge) */}
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2.5 shrink-0">
+        <StatRingCard
+          title={t('dashboard.todayProgress')}
+          value={`${todayCombinedDone}/${todayCombinedTotal}`}
+          sub={
+            todayCombinedTotal > 0 && todayRemaining === 0
+              ? t('dashboard.allDoneToday')
+              : t('dashboard.remainingToday', { count: todayRemaining })
+          }
+          pct={todayPct}
+          stagger={1}
+        />
+        <StatRingCard
+          title={t('dashboard.kpiWeekRate')}
+          value={`${weekRatePct}%`}
+          sub={t('dashboard.thisWeek')}
+          pct={weekRatePct}
+          color="#3b82f6"
+          stagger={2}
+        />
+        <StatRingCard
+          title={t('dashboard.consistency30d')}
+          value={`${consistency30Pct}%`}
+          sub={`${globalStats.yearActiveDays}d (${year})`}
+          pct={consistency30Pct}
+          color="#8b5cf6"
+          stagger={3}
+        />
+        <StatRingCard
+          title={t('dashboard.kpiFocusToday')}
+          value={formatFocusHoursShort(
+            focusSummary.todaySeconds,
+            data.settings.language
           )}
+          sub={`7d: ${formatFocusHoursShort(
+            focusSummary.weekSeconds,
+            data.settings.language
+          )}`}
+          pct={focusTodayPct}
+          color={getContrastFocusColor(data.profile.accentColor)}
+          stagger={4}
+          onClick={onOpenFocus}
+        />
+        <MomentumGaugeCard
+          title={t('dashboard.momentum')}
+          score={momentumScore}
+          bestStreak={globalStats.bestStreak}
+          stagger={5}
+        />
+      </div>
 
-          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-clip -mx-1.5 px-1.5 py-1">
-            {visibleTodayTasks.length === 0 ? (
-              <div
-                className="h-full flex items-center justify-center ui-label text-center px-3"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                {t('dashboard.noTasksToday')}
+      {/* Row 2: Main Analytics Stage (col-span-8 Dual Trend + Sparklines | col-span-4 Donut + Tasks) */}
+      <div className="flex-1 min-h-0 max-h-[310px] grid grid-cols-12 gap-3 overflow-hidden">
+        {/* Left Main Card (8 cols): Dual Area Chart + Scrollable Tracker Sparklines */}
+        <div className="col-span-8 surface-card rounded-2xl p-3.5 grid grid-cols-12 gap-4 min-h-0 h-full overflow-hidden animate-card-in">
+          {/* Left sub-column (7/12): Dual Area/Line Trend Chart */}
+          <div className="col-span-7 min-h-0 h-full pr-3 border-r" style={{ borderColor: 'var(--border-subtle)' }}>
+            <DualTrendAreaChart data={data} />
+          </div>
+
+          {/* Right sub-column (5/12): Tracker Sparkline Quick Check-in */}
+          <div className="col-span-5 flex flex-col min-h-0 h-full">
+            <div className="flex items-center justify-between gap-1.5 mb-2 shrink-0">
+              <h2 className="font-display font-bold ui-card-title truncate">
+                {t('dashboard.quickCheckin')}
+              </h2>
+              <div className="flex items-center elevated-box rounded-lg p-0.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setTrackerFilter('due')}
+                  className={`px-1.5 py-0.5 rounded-md ui-micro font-semibold transition-colors ${
+                    trackerFilter === 'due'
+                      ? 'accent-soft-badge'
+                      : 'hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  {t('dashboard.filterDueToday')} ({dueTrackersToday.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTrackerFilter('all')}
+                  className={`px-1.5 py-0.5 rounded-md ui-micro font-semibold transition-colors ${
+                    trackerFilter === 'all'
+                      ? 'accent-soft-badge'
+                      : 'hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  {t('dashboard.filterAll')}
+                </button>
               </div>
-            ) : (
-              visibleTodayTasks.map((task) => {
-                const swatch = (PALETTES[task.palette] ?? PALETTES.sage).swatch;
-                const phase = dismissingMap[task.id];
-                const isDismissing = Boolean(phase);
-                const isCollapsing = phase === 'collapse';
-                const isNextUp = task.id === nextUpTaskId;
-                return (
-                  <div
-                    key={task.id}
-                    className={`task-collapse-wrap is-compact ${
-                      isCollapsing ? 'is-collapsing' : ''
-                    }`}
-                    style={{ marginBottom: isCollapsing ? 0 : 8 }}
-                  >
-                    <div className="task-collapse-inner">
+            </div>
+
+            <div className="flex-1 min-h-0 max-h-[238px] overflow-y-auto no-scrollbar space-y-1.5 pb-1">
+              {displayedTrackers.length === 0 ? (
+                <div
+                  className="h-full flex items-center justify-center text-center ui-meta px-2"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  {t('dashboard.noDueTrackersToday')}
+                </div>
+              ) : (
+                displayedTrackers.map(
+                  ({
+                    tracker,
+                    pct,
+                    streak,
+                    todayVal,
+                    isDueToday,
+                    hasTrackerTimeToday,
+                    spark14,
+                    swatch
+                  }) => {
+                    const isDoneToday = todayVal > 0;
+                    return (
                       <div
-                        onDoubleClick={() => onFocusTask?.(task)}
-                        className={`relative flex items-center justify-between gap-2 p-2.5 rounded-xl elevated-box transition-colors ${
-                          isDismissing ? 'z-20 animate-task-pop-slide-compact' : ''
+                        key={tracker.id}
+                        onDoubleClick={() => onFocusTracker?.(tracker, today)}
+                        className={`px-2.5 py-2 rounded-xl elevated-box flex items-center justify-between gap-2 transition-all hover:border-[var(--border-strong)] ${
+                          isDoneToday ? 'opacity-80' : ''
                         }`}
-                        style={
-                          isDismissing
-                            ? { borderColor: swatch }
-                            : isNextUp
-                            ? { borderColor: 'var(--accent-border)' }
-                            : undefined
-                        }
                       >
-                        {isDismissing && (
-                          <span
-                            aria-hidden="true"
-                            className="pointer-events-none absolute inset-0 rounded-[inherit] overflow-hidden"
+                        <div className="min-w-0 flex-1">
+                          <button
+                            type="button"
+                            onClick={() => onOpenTracker(tracker.id)}
+                            className="flex items-center gap-1.5 min-w-0 text-left group w-full"
                           >
-                            <span
-                              className="block w-full h-full animate-task-fill-sweep"
-                              style={{ backgroundColor: swatch }}
-                            />
-                          </span>
-                        )}
-                        <div className="relative z-10 flex items-center gap-2 min-w-0">
-                          <span
-                            className={`inline-flex items-center justify-center shrink-0 ${
-                              isDismissing ? 'animate-task-symbol-pop' : ''
-                            }`}
-                          >
-                            {task.trackerId ? (
+                            {hasTrackerTimeToday ? (
                               <Star
                                 className="w-3 h-3 shrink-0"
                                 style={{ color: swatch }}
-                                fill={isDismissing ? swatch : 'none'}
+                                fill={isDoneToday ? swatch : 'none'}
                               />
                             ) : (
                               <span
-                                className="w-2.5 h-2.5 rounded-[2px] rotate-45 shrink-0"
+                                className="w-2 h-2 rounded-full shrink-0"
                                 style={
-                                  isDismissing
+                                  isDoneToday
                                     ? { backgroundColor: swatch }
                                     : {
                                         backgroundColor: 'transparent',
@@ -787,80 +662,469 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                                 }
                               />
                             )}
-                          </span>
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <span
-                                className={`ui-label font-semibold truncate ${
-                                  isDismissing ? 'line-through opacity-60' : ''
-                                }`}
-                              >
-                                {task.title}
-                              </span>
-                              {isNextUp && !isDismissing && (
-                                <span className="ui-meta font-semibold px-1.5 py-0.5 rounded accent-soft-badge shrink-0 leading-none">
-                                  {t('dashboard.nextUp')}
-                                </span>
-                              )}
-                            </div>
-                            <div
-                              className="ui-meta inline-flex items-center gap-1 tabular-num"
-                              style={{ color: 'var(--text-secondary)' }}
+                            <span className="ui-label font-semibold truncate group-hover:underline">
+                              {tracker.name}
+                            </span>
+                            <ArrowRight className="w-2.5 h-2.5 opacity-0 group-hover:opacity-70 transition-opacity shrink-0" />
+                          </button>
+                          <div className="flex items-center gap-2 mt-0.5 ui-micro tabular-num">
+                            <span className="font-display font-bold text-xs">
+                              {pct}%
+                            </span>
+                            <span
+                              className="inline-flex items-center gap-0.5"
+                              style={{ color: 'var(--text-muted)' }}
                             >
-                              <Clock className="w-2.5 h-2.5" />
-                              {formatTaskTime(task)}
-                            </div>
+                              <Flame className="w-2.5 h-2.5" style={{ color: swatch }} />
+                              {streak}d
+                            </span>
                           </div>
                         </div>
 
-                        <div className="relative z-10 flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => handleCompleteAndDismiss(task)}
-                            className={`ui-press w-6 h-6 rounded-lg border flex items-center justify-center transition-all hover:scale-105 ${
-                              isDismissing ? 'animate-task-symbol-pop' : ''
-                            }`}
-                            style={{
-                              backgroundColor: isDismissing ? swatch : 'transparent',
-                              borderColor: isDismissing ? swatch : 'var(--border-strong)',
-                              color: isDismissing ? '#ffffff' : 'var(--text-muted)'
-                            }}
-                            title={t('schedule.markDone')}
-                          >
-                            {isDismissing && <Check className="w-3.5 h-3.5" />}
-                          </button>
-                          {onFocusTask && (
+                        <div className="hidden xl:block shrink-0">
+                          <MiniAreaSparkline values={spark14} color={swatch} />
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          {isDueToday && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => onOpenEntryModal(tracker, today)}
+                                className="p-1 rounded-md hover:bg-[var(--bg-hover)]"
+                                style={{ color: 'var(--text-secondary)' }}
+                                title={t('common.edit')}
+                              >
+                                <Pencil className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onQuickLogToday(tracker)}
+                                className="ui-press px-2 py-1 rounded-lg ui-micro tabular-num font-bold border flex items-center gap-0.5 transition-all hover:scale-105 active:scale-95"
+                                style={{
+                                  backgroundColor: isDoneToday ? swatch : 'transparent',
+                                  borderColor: isDoneToday
+                                    ? swatch
+                                    : 'var(--border-strong)',
+                                  color: isDoneToday ? '#ffffff' : 'var(--text-primary)'
+                                }}
+                              >
+                                {tracker.mode === 'boolean' ? (
+                                  <Check className="w-3 h-3" />
+                                ) : (
+                                  <>
+                                    <Plus className="w-2.5 h-2.5" />
+                                    {todayVal}
+                                  </>
+                                )}
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  }
+                )
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Right Main Card (4 cols): Multi-Segment Donut + Compact Today's Tasks Table */}
+        <div className="col-span-4 surface-card rounded-2xl p-3.5 flex flex-col gap-3 min-h-0 h-full overflow-hidden animate-slide-in-right">
+          {/* Top half: Multi-segment Donut */}
+          <TrackerShareDonut data={data} />
+
+          {/* Divider */}
+          <div className="border-t shrink-0" style={{ borderColor: 'var(--border-subtle)' }} />
+
+          {/* Bottom half: Compact Today's Tasks Table */}
+          <div className="flex-1 min-h-0 flex flex-col">
+            <div className="flex items-center justify-between gap-2 mb-1.5 shrink-0">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <CalendarCheck2
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{ color: 'var(--accent)' }}
+                />
+                <h2 className="font-display font-bold ui-card-title truncate">
+                  {t('dashboard.todayTasks')}
+                </h2>
+                {visibleTodayTasks.length > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-md ui-micro font-bold accent-soft-badge tabular-num">
+                    {visibleTodayTasks.length}
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => onAddDayTask(today)}
+                className="ui-press inline-flex items-center gap-1 px-2 py-0.5 rounded-lg ui-micro font-semibold elevated-box hover:bg-[var(--bg-hover)] shrink-0"
+              >
+                <Plus className="w-2.5 h-2.5" style={{ color: 'var(--accent)' }} />
+                {t('dayTask.addTask')}
+              </button>
+            </div>
+
+            <div className="flex-1 min-h-0 max-h-[156px] overflow-y-auto no-scrollbar overflow-x-clip -mx-1 px-1 py-0.5">
+              {visibleTodayTasks.length === 0 ? (
+                <div
+                  className="h-full flex flex-col items-center justify-center gap-1 ui-meta text-center"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <Sparkles className="w-4 h-4 opacity-50" style={{ color: 'var(--accent)' }} />
+                  <span>{t('dashboard.noTasksToday')}</span>
+                </div>
+              ) : (
+                visibleTodayTasks.map((task, idx) => {
+                  const swatch = (PALETTES[task.palette] ?? PALETTES.sage).swatch;
+                  const phase = dismissingMap[task.id];
+                  const isDismissing = Boolean(phase);
+                  const isCollapsing = phase === 'collapse';
+                  const isNextUp = task.id === nextUpTaskId;
+                  return (
+                    <div
+                      key={task.id}
+                      className={`task-collapse-wrap is-compact ${
+                        isCollapsing ? 'is-collapsing' : ''
+                      }`}
+                      style={{ marginBottom: isCollapsing ? 0 : 6 }}
+                    >
+                      <div className="task-collapse-inner">
+                        <div
+                          onDoubleClick={() => onFocusTask?.(task)}
+                          className={`relative flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border transition-colors ${
+                            isDismissing ? 'z-20 animate-task-pop-slide-compact' : ''
+                          }`}
+                          style={
+                            isDismissing
+                              ? {
+                                  borderColor: swatch,
+                                  backgroundColor: 'var(--bg-elevated)'
+                                }
+                              : isNextUp
+                              ? {
+                                  borderColor: 'var(--accent-border)',
+                                  background:
+                                    'linear-gradient(135deg, var(--accent-soft) 0%, var(--bg-elevated) 75%)'
+                                }
+                              : {
+                                  borderColor: 'var(--border-subtle)',
+                                  backgroundColor:
+                                    idx % 2 === 0
+                                      ? 'var(--bg-elevated)'
+                                      : 'transparent'
+                                }
+                          }
+                        >
+                          {isDismissing && (
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-0 rounded-[inherit] overflow-hidden"
+                            >
+                              <span
+                                className="block w-full h-full animate-task-fill-sweep"
+                                style={{ backgroundColor: swatch }}
+                              />
+                            </span>
+                          )}
+                          <div className="relative z-10 flex items-center gap-2 min-w-0">
+                            <span
+                              className={`inline-flex items-center justify-center shrink-0 ${
+                                isDismissing ? 'animate-task-symbol-pop' : ''
+                              }`}
+                            >
+                              {task.trackerId ? (
+                                <Star
+                                  className="w-3 h-3 shrink-0"
+                                  style={{ color: swatch }}
+                                  fill={isDismissing ? swatch : 'none'}
+                                />
+                              ) : (
+                                <span
+                                  className="w-2 h-2 rounded-[2px] rotate-45 shrink-0"
+                                  style={
+                                    isDismissing
+                                      ? { backgroundColor: swatch }
+                                      : {
+                                          backgroundColor: 'transparent',
+                                          border: `1.5px solid ${swatch}`
+                                        }
+                                  }
+                                />
+                              )}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1 min-w-0">
+                                <span
+                                  className={`ui-meta font-semibold truncate ${
+                                    isDismissing ? 'line-through opacity-60' : ''
+                                  }`}
+                                >
+                                  {task.title}
+                                </span>
+                                {isNextUp && !isDismissing && (
+                                  <span className="ui-micro font-bold px-1 py-0.5 rounded accent-soft-badge shrink-0 leading-none">
+                                    {t('dashboard.nextUp')}
+                                  </span>
+                                )}
+                              </div>
+                              <div
+                                className="ui-micro tabular-num"
+                                style={{ color: 'var(--text-muted)' }}
+                              >
+                                {formatTaskTime(task)}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="relative z-10 flex items-center gap-1 shrink-0">
                             <button
                               type="button"
-                              onClick={() => onFocusTask(task)}
-                              className="p-1 rounded-md hover:bg-[var(--bg-hover)]"
-                              style={{ color: 'var(--accent)' }}
-                              title={t('focus.action')}
+                              onClick={() => handleCompleteAndDismiss(task)}
+                              className={`ui-press w-5 h-5 rounded-md border flex items-center justify-center transition-all hover:scale-105 ${
+                                isDismissing ? 'animate-task-symbol-pop' : ''
+                              }`}
+                              style={{
+                                backgroundColor: isDismissing ? swatch : 'transparent',
+                                borderColor: isDismissing
+                                  ? swatch
+                                  : 'var(--border-strong)',
+                                color: isDismissing ? '#ffffff' : 'var(--text-muted)'
+                              }}
+                              title={t('schedule.markDone')}
                             >
-                              <Target className="w-3 h-3" />
+                              {isDismissing && <Check className="w-3 h-3" />}
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => onEditDayTask(task)}
-                            className="p-1 rounded-md hover:bg-[var(--bg-hover)]"
-                            style={{ color: 'var(--text-secondary)' }}
-                            title={t('common.edit')}
-                          >
-                            <Pencil className="w-3 h-3" />
-                          </button>
+                            {onFocusTask && (
+                              <button
+                                type="button"
+                                onClick={() => onFocusTask(task)}
+                                className="p-0.5 rounded-md hover:bg-[var(--bg-hover)]"
+                                style={{ color: 'var(--accent)' }}
+                                title={t('focus.action')}
+                              >
+                                <Target className="w-3 h-3" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => onEditDayTask(task)}
+                              className="p-0.5 rounded-md hover:bg-[var(--bg-hover)]"
+                              style={{ color: 'var(--text-secondary)' }}
+                              title={t('common.edit')}
+                            >
+                              <Pencil className="w-3 h-3" />
+                            </button>
+                          </div>
                         </div>
                       </div>
                     </div>
-                  </div>
-                );
-              })
-            )}
+                  );
+                })
+              )}
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Tooltip rendered in body portal */}
+      {/* Row 3: Full-Width Combined Activity Heatmap / 14d Bar Chart */}
+      <div className="surface-card rounded-2xl px-4 py-3 flex flex-col justify-between shrink-0 animate-card-in">
+          <div className="flex items-center justify-between gap-2 mb-2 shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <h2 className="font-display font-bold ui-card-title truncate">
+                {bottomLeftTab === 'heatmap'
+                  ? t('dashboard.combinedHeatmap')
+                  : t('dashboard.last14Days')}
+              </h2>
+              <div className="flex items-center elevated-box rounded-lg p-0.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setBottomLeftTab('heatmap')}
+                  className={`px-2 py-0.5 rounded-md ui-micro font-semibold transition-colors ${
+                    bottomLeftTab === 'heatmap'
+                      ? 'accent-soft-badge'
+                      : 'hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  {t('dashboard.tabHeatmap')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBottomLeftTab('bars')}
+                  className={`px-2 py-0.5 rounded-md ui-micro font-semibold transition-colors ${
+                    bottomLeftTab === 'bars'
+                      ? 'accent-soft-badge'
+                      : 'hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  {t('dashboard.tabBars')}
+                </button>
+              </div>
+            </div>
+
+            {bottomLeftTab === 'heatmap' && (
+              <div className="flex items-center gap-2 shrink-0">
+                <div
+                  className="hidden xl:flex items-center gap-1 ui-micro"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <span>{t('dashboard.heatmapLess')}</span>
+                  {([0, 1, 2, 3, 4] as const).map((lvl) => (
+                    <span
+                      key={lvl}
+                      className="w-2 h-2 rounded-[2px] inline-block"
+                      style={{
+                        backgroundColor: getLevelColor(
+                          data.profile.accentColor,
+                          lvl,
+                          isDark
+                        )
+                      }}
+                    />
+                  ))}
+                  <span>{t('dashboard.heatmapMore')}</span>
+                </div>
+                <div className="flex items-center elevated-box rounded-lg p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setYearDir('left');
+                      setYear((y) => y - 1);
+                    }}
+                    className="ui-press p-0.5 rounded-md hover:bg-[var(--bg-hover)]"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                  </button>
+                  <span className="px-1.5 ui-meta tabular-num font-semibold">
+                    {year}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setYearDir('right');
+                      setYear((y) => y + 1);
+                    }}
+                    className="ui-press p-0.5 rounded-md hover:bg-[var(--bg-hover)]"
+                  >
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {bottomLeftTab === 'bars' ? (
+            <Compact14DayBars data={data} />
+          ) : (
+            <div
+              key={year}
+              className={`w-full transition-opacity duration-150 ${
+                yearDir === 'right'
+                  ? 'animate-slide-in-right'
+                  : 'animate-slide-in-left'
+              } ${isMatrixPending ? 'opacity-65' : 'opacity-100'}`}
+            >
+              <div className="relative h-3 mb-1 ml-6">
+                {combinedMatrix.monthLabels.map((ml) => (
+                  <span
+                    key={ml.month}
+                    className="absolute ui-micro font-medium leading-none"
+                    style={{
+                      left: `${(ml.weekIndex / totalWeeks) * 100}%`,
+                      color: 'var(--text-muted)'
+                    }}
+                  >
+                    {monthsShort[ml.month]}
+                  </span>
+                ))}
+              </div>
+
+              <div className="flex items-stretch gap-1">
+                <div
+                  className="w-5 shrink-0 grid grid-rows-7 gap-[2px] ui-micro font-medium select-none"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  {weekdays.map((wd, idx) => (
+                    <div key={idx} className="flex items-center justify-end leading-none">
+                      {idx % 2 === 0 ? wd : ''}
+                    </div>
+                  ))}
+                </div>
+
+                <div
+                  className="flex-1 grid gap-[2px]"
+                  style={{
+                    gridTemplateColumns: `repeat(${totalWeeks}, minmax(0, 1fr))`
+                  }}
+                >
+                  {combinedMatrix.weeks.map((week, wIdx) => (
+                    <div key={wIdx} className="grid grid-rows-7 gap-[2px]">
+                      {week.map((cell) => {
+                        if (!cell.inYear) {
+                          return <div key={cell.date} className="w-full aspect-square" />;
+                        }
+                        const bg = getLevelColor(
+                          data.profile.accentColor,
+                          cell.level,
+                          isDark
+                        );
+                        const isToday = cell.date === today;
+                        return (
+                          <button
+                            key={cell.date}
+                            onClick={() => onOpenDayDrawer(cell.date)}
+                            onMouseEnter={(e) => {
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              setHovered({
+                                date: cell.date,
+                                done: cell.completedTrackers,
+                                total: cell.totalTrackers,
+                                x: rect.left + rect.width / 2,
+                                y: rect.top
+                              });
+                            }}
+                            onMouseLeave={() => setHovered(null)}
+                            className={`w-full aspect-square rounded-[2px] transition-transform duration-150 hover:scale-125 ${
+                              isToday ? 'animate-today-ring' : ''
+                            }`}
+                            style={{
+                              backgroundColor: bg,
+                              boxShadow: isToday
+                                ? '0 0 0 1.5px var(--accent)'
+                                : undefined
+                            }}
+                          />
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+      {/* Row 4: Full-Width Borderless Today's Timeline (blends directly into canvas) */}
+      <div className="shrink-0">
+        <HorizontalDayTimeline
+          tasks={todayDayTasks}
+          nextUpTaskId={nextUpTaskId}
+          onEditDayTask={onEditDayTask}
+          onFocusTask={onFocusTask}
+        />
+      </div>
+
+      {workloadAnchor && (
+        <WorkloadPopover
+          report={burnoutReport}
+          anchorRect={workloadAnchor}
+          onClose={() => setWorkloadAnchor(null)}
+          onPlanBreak={onPlanBreak}
+          onOpenHeaviestDay={onOpenDaySchedule}
+        />
+      )}
+
+      {/* Heatmap tooltip rendered in body portal */}
       {hovered &&
         createPortal(
           <div

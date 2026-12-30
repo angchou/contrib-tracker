@@ -7,7 +7,9 @@ import {
   Check,
   GripVertical,
   Hash,
+  HelpCircle,
   LayoutDashboard,
+  LayoutTemplate,
   Moon,
   Plus,
   Settings,
@@ -36,7 +38,9 @@ interface SidebarProps {
   onSelectPage: (page: ActivePage, trackerId?: string) => void;
   onOpenFocus?: () => void;
   isFocusActive?: boolean;
+  onOpenTutorial?: () => void;
   onAddTracker: () => void;
+  onOpenTemplates?: () => void;
   onOpenAiPrompt: () => void;
   onOpenSettings: () => void;
   onOpenProfile: () => void;
@@ -56,7 +60,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectPage,
   onOpenFocus,
   isFocusActive,
+  onOpenTutorial,
   onAddTracker,
+  onOpenTemplates,
   onOpenAiPrompt,
   onOpenSettings,
   onOpenProfile,
@@ -159,14 +165,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
         borderColor: 'var(--border-subtle)'
       }}
     >
-      {/* Profile mini card */}
+      {/* Profile mini card + Help/Guide button */}
       <div
-        className="p-4 border-b"
+        className="p-4 border-b flex items-center gap-1.5"
         style={{ borderColor: 'var(--border-subtle)' }}
       >
         <button
           onClick={onOpenProfile}
-          className="w-full flex items-center gap-3 p-2 -m-2 rounded-xl transition-colors text-left hover:bg-[var(--bg-elevated)]"
+          className="flex-1 min-w-0 flex items-center gap-3 p-2 -m-2 rounded-xl transition-colors text-left hover:bg-[var(--bg-elevated)]"
           title={t('nav.editProfile')}
         >
           <ProfileAvatar profile={data.profile} size="sm" />
@@ -182,6 +188,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
           </div>
         </button>
+        {onOpenTutorial && (
+          <button
+            type="button"
+            onClick={onOpenTutorial}
+            className="ui-press p-1.5 rounded-lg hover:bg-[var(--bg-elevated)] transition-colors shrink-0"
+            style={{ color: 'var(--text-muted)' }}
+            title={t('tutorial.openButton')}
+            aria-label={t('tutorial.openButton')}
+          >
+            <HelpCircle className="w-4 h-4" />
+          </button>
+        )}
       </div>
 
       {/* Main Navigation */}
@@ -199,6 +217,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </button>
 
         <button
+          data-tour="nav-today"
           onClick={() => onSelectPage('today')}
           className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-all ${
             data.settings.activePage === 'today'
@@ -211,6 +230,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </button>
 
         <button
+          data-tour="nav-calendar"
           onClick={() => onSelectPage('calendar')}
           className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-all ${
             data.settings.activePage === 'calendar'
@@ -224,6 +244,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {onOpenFocus && (
           <button
+            data-tour="nav-focus"
             onClick={onOpenFocus}
             className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-sm font-medium transition-all ${
               isFocusActive
@@ -246,7 +267,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       {/* Trackers list */}
-      <div className="px-3 pt-5 pb-2 flex items-center justify-between">
+      <div className="px-3 pt-5 pb-2 flex items-center justify-between" data-tour="sidebar-trackers">
         <span
           className="text-[11px] font-semibold uppercase tracking-wider px-2"
           style={{ color: 'var(--text-muted)' }}
@@ -413,6 +434,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <Plus className="w-3.5 h-3.5" />
           {t('nav.addTracker')}
         </button>
+
+        {activeTrackers.length === 0 && onOpenTemplates && (
+          <button
+            type="button"
+            onClick={onOpenTemplates}
+            className="ui-press w-full mt-1.5 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold accent-soft-badge"
+          >
+            <LayoutTemplate className="w-3.5 h-3.5" />
+            <span>{t('templates.button')}</span>
+          </button>
+        )}
       </div>
 
       {/* Bottom Utility Bar */}
@@ -437,6 +469,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </button>
 
         <button
+          data-tour="nav-ai"
           onClick={onOpenAiPrompt}
           className="p-1.5 rounded-lg accent-soft-badge border border-[var(--accent-border)] hover:brightness-105 transition-all"
           title={`${t('ai.title')} (Ctrl+K)`}
@@ -445,6 +478,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </button>
 
         <button
+          data-tour="nav-settings"
           onClick={onOpenSettings}
           className={`flex-1 flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors ${
             data.settings.activePage === 'settings'

@@ -28,6 +28,10 @@ import {
   parseLocalDate,
   startOfWeek
 } from '../../../shared/aggregations';
+import {
+  computeDayWorkload,
+  formatHoursCompact
+} from '../../../shared/burnoutUtils';
 import { getHolidaysOnDate, isDateInBreak } from '../../../shared/holidays';
 import { PALETTES } from '../../../shared/palettes';
 import {
@@ -794,6 +798,20 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
               const isToday = dateStr === today;
               const isSelected = dateStr === selectedDate;
               const dayNum = Number(dateStr.slice(8));
+              const showLoad = data.settings.burnoutIndicatorEnabled !== false;
+              const dayCapMin = (data.settings.dailyWorkloadLimitHours ?? 8) * 60;
+              const dayLoad = showLoad
+                ? computeDayWorkload(
+                    dateStr,
+                    dayTasksInWeek.filter((dt) => dt.date === dateStr)
+                  )
+                : null;
+              const isOver = Boolean(dayLoad && dayLoad.mergedMinutes > dayCapMin * 1.15);
+              const isHeavy = Boolean(
+                dayLoad &&
+                  !isOver &&
+                  dayLoad.mergedMinutes >= dayCapMin * 0.95
+              );
               return (
                 <button
                   key={dateStr}
@@ -846,17 +864,42 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
                   >
                     {weekdayLabels[idx]}
                   </span>
-                  <span
-                    className={`w-7 h-7 rounded-full flex items-center justify-center text-xs tabular-num font-bold transition-all ${
-                      isToday
-                        ? 'accent-btn'
-                        : isSelected
-                          ? 'border border-[var(--accent)]'
-                          : ''
-                    }`}
-                  >
-                    {dayNum}
-                  </span>
+                  <div className="flex items-center gap-1">
+                    <span
+                      className={`w-7 h-7 rounded-full flex items-center justify-center text-xs tabular-num font-bold transition-all ${
+                        isToday
+                          ? 'accent-btn'
+                          : isSelected
+                            ? 'border border-[var(--accent)]'
+                            : ''
+                      }`}
+                    >
+                      {dayNum}
+                    </span>
+                    {dayLoad && dayLoad.mergedMinutes > 0 && (
+                      <span
+                        className="px-1.5 py-0.5 rounded-md ui-micro tabular-num font-semibold leading-none"
+                        style={{
+                          backgroundColor: isOver
+                            ? 'rgba(244, 63, 94, 0.16)'
+                            : isHeavy
+                              ? 'rgba(245, 158, 11, 0.16)'
+                              : 'var(--bg-elevated)',
+                          color: isOver
+                            ? '#f43f5e'
+                            : isHeavy
+                              ? '#f59e0b'
+                              : 'var(--text-muted)'
+                        }}
+                        title={t('workload.mergedHoursTooltip', {
+                          hours: formatHoursCompact(dayLoad.mergedMinutes),
+                          limit: `${data.settings.dailyWorkloadLimitHours ?? 8}h`
+                        })}
+                      >
+                        {formatHoursCompact(dayLoad.mergedMinutes)}
+                      </span>
+                    )}
+                  </div>
                 </button>
               );
             })}

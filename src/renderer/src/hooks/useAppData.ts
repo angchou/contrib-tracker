@@ -9,6 +9,8 @@ import type {
   BreakPeriod,
   CustomHoliday,
   DayTask,
+  FocusSessionRecord,
+  StoredTemplatePack,
   Tracker,
   UserProfile
 } from '../../../shared/types';
@@ -216,6 +218,42 @@ export function useAppData() {
     return next;
   }, []);
 
+  const createFocusSession = useCallback(
+    async (input: Omit<FocusSessionRecord, 'id'>) => {
+      const next = await window.api.createFocusSession(input);
+      setData(next);
+      return next;
+    },
+    []
+  );
+
+  const deleteFocusSession = useCallback(async (sessionId: string) => {
+    const next = await window.api.deleteFocusSession(sessionId);
+    setData(next);
+    return next;
+  }, []);
+
+  const createTemplatePack = useCallback(
+    async (input: Omit<StoredTemplatePack, 'id' | 'createdAt'>) => {
+      const next = await window.api.createTemplatePack(input);
+      setData(next);
+      return next;
+    },
+    []
+  );
+
+  const deleteTemplatePack = useCallback(async (packId: string) => {
+    const next = await window.api.deleteTemplatePack(packId);
+    setData(next);
+    return next;
+  }, []);
+
+  const restoreStarterTemplatePacks = useCallback(async () => {
+    const next = await window.api.restoreStarterTemplatePacks();
+    setData(next);
+    return next;
+  }, []);
+
   const applyAiPlan = useCallback(async (actions: AiPlannedAction[]) => {
     const res = await window.api.aiApplyPlan(actions);
     if (res.ok && res.data) {
@@ -264,6 +302,11 @@ export function useAppData() {
     createCustomHoliday,
     updateCustomHoliday,
     deleteCustomHoliday,
+    createFocusSession,
+    deleteFocusSession,
+    createTemplatePack,
+    deleteTemplatePack,
+    restoreStarterTemplatePacks,
     applyAiPlan,
     undoAiPlan,
     reloadData

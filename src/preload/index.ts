@@ -2,6 +2,8 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type {
   AppData,
   ElectronApi,
+  FocusOverlayAction,
+  FocusOverlaySnapshot,
   TaskNotificationPayload,
   UpdateStatus
 } from '../shared/types';
@@ -28,6 +30,40 @@ const api: ElectronApi = {
   createCustomHoliday: (input) => ipcRenderer.invoke('app:createCustomHoliday', input),
   updateCustomHoliday: (hol) => ipcRenderer.invoke('app:updateCustomHoliday', hol),
   deleteCustomHoliday: (holidayId) => ipcRenderer.invoke('app:deleteCustomHoliday', holidayId),
+  createFocusSession: (input) => ipcRenderer.invoke('app:createFocusSession', input),
+  deleteFocusSession: (sessionId) => ipcRenderer.invoke('app:deleteFocusSession', sessionId),
+  createTemplatePack: (input) => ipcRenderer.invoke('app:createTemplatePack', input),
+  deleteTemplatePack: (packId) => ipcRenderer.invoke('app:deleteTemplatePack', packId),
+  restoreStarterTemplatePacks: () => ipcRenderer.invoke('app:restoreStarterTemplatePacks'),
+  syncFocusOverlay: (snapshot) => ipcRenderer.invoke('focus:syncOverlay', snapshot),
+  showFocusOverlay: (minimizeMain) => ipcRenderer.invoke('focus:showOverlay', minimizeMain),
+  hideFocusOverlay: () => ipcRenderer.invoke('focus:hideOverlay'),
+  sendFocusOverlayAction: (action) => ipcRenderer.invoke('focus:overlayAction', action),
+  getFocusOverlaySnapshot: () => ipcRenderer.invoke('focus:getOverlaySnapshot'),
+  onFocusOverlayState: (callback: (snapshot: FocusOverlaySnapshot) => void) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      snapshot: FocusOverlaySnapshot
+    ) => {
+      callback(snapshot);
+    };
+    ipcRenderer.on('focus:overlayState', listener);
+    return () => {
+      ipcRenderer.removeListener('focus:overlayState', listener);
+    };
+  },
+  onFocusOverlayAction: (callback: (action: FocusOverlayAction) => void) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      action: FocusOverlayAction
+    ) => {
+      callback(action);
+    };
+    ipcRenderer.on('focus:overlayAction', listener);
+    return () => {
+      ipcRenderer.removeListener('focus:overlayAction', listener);
+    };
+  },
   getAiKeyStatus: () => ipcRenderer.invoke('app:getAiKeyStatus'),
   setAiApiKey: (apiKey) => ipcRenderer.invoke('app:setAiApiKey', apiKey),
   aiTestConnection: () => ipcRenderer.invoke('app:aiTestConnection'),

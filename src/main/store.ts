@@ -7,6 +7,12 @@ import {
   isTrackerDueOnDate
 } from '../shared/aggregations';
 import { getBreakSegments, getSegmentTrackerIds } from '../shared/holidays';
+import { PALETTE_IDS } from '../shared/palettes';
+import {
+  createStarterTemplatePacks,
+  MAX_IMPORTED_PACK_ITEMS,
+  sanitizeStoredTemplateItem
+} from '../shared/trackerTemplates';
 import { entryKey } from '../shared/types';
 import type {
   AppData,
@@ -16,8 +22,11 @@ import type {
   ContributionEntry,
   CustomHoliday,
   DayTask,
+  FocusSessionRecord,
   Language,
   StorageMode,
+  StoredTemplateItem,
+  StoredTemplatePack,
   Tracker,
   TrackerSegment,
   UserProfile
@@ -922,6 +931,94 @@ export class LocalJsonStore {
     return this.persist();
   }
 
+  public createFocusSession(
+    input: Omit<FocusSessionRecord, 'id'>
+  ): AppData {
+    const durationSeconds = Math.round(Number(input.durationSeconds));
+    if (
+      !DATE_RE.test(input.date) ||
+      !Number.isFinite(durationSeconds) ||
+      durationSeconds <= 0
+    ) {
+      return this.getData();
+    }
+    const now = new Date().toISOString();
+    const record: FocusSessionRecord = {
+      id: `focus-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      date: input.date,
+      startedAt: input.startedAt || now,
+      endedAt: input.endedAt || now,
+      durationSeconds,
+      kind: input.kind,
+      title: input.title?.trim() ?? '',
+      taskId: input.taskId,
+      trackerId: input.trackerId,
+      palette: input.palette
+    };
+    this.data.focusSessions = [...(this.data.focusSessions ?? []), record];
+    return this.persist();
+  }
+
+  public deleteFocusSession(sessionId: string): AppData {
+    this.data.focusSessions = (this.data.focusSessions ?? []).filter(
+      (s) => s.id !== sessionId
+    );
+    return this.persist();
+  }
+
+  public createTemplatePack(
+    input: Omit<StoredTemplatePack, 'id' | 'createdAt'>
+  ): AppData {
+    const name = input.name?.trim();
+    if (!name || !Array.isArray(input.items) || input.items.length === 0) {
+      return this.getData();
+    }
+    const items: StoredTemplateItem[] = [];
+    for (const rawItem of input.items.slice(0, MAX_IMPORTED_PACK_ITEMS)) {
+      const clean = sanitizeStoredTemplateItem(rawItem);
+      if (clean) items.push(clean);
+    }
+    if (items.length === 0) return this.getData();
+
+    const accent =
+      input.accent && PALETTE_IDS.includes(input.accent)
+        ? input.accent
+        : items[0]?.palette ?? 'sage';
+    const pack: StoredTemplatePack = {
+      id: `pack-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      name,
+      ...(input.author?.trim() ? { author: input.author.trim() } : {}),
+      accent,
+      items,
+      createdAt: new Date().toISOString()
+    };
+    this.data.templatePacks = [...(this.data.templatePacks ?? []), pack];
+    return this.persist();
+  }
+
+  public deleteTemplatePack(packId: string): AppData {
+    const list = this.data.templatePacks ?? [];
+    const next = list.filter((p) => p.id !== packId);
+    if (next.length === list.length) return this.getData();
+    this.data.templatePacks = next;
+    return this.persist();
+  }
+
+  public restoreStarterTemplatePacks(): AppData {
+    const starters = createStarterTemplatePacks(this.data.settings.language);
+    const existing = this.data.templatePacks ?? [];
+    const existingIds = new Set(existing.map((p) => p.id));
+    const existingStarterIds = new Set(
+      existing.map((p) => p.starterId).filter(Boolean)
+    );
+    const missing = starters.filter(
+      (s) => !existingIds.has(s.id) && (!s.starterId || !existingStarterIds.has(s.starterId))
+    );
+    if (missing.length === 0) return this.getData();
+    this.data.templatePacks = [...missing, ...existing];
+    return this.persist();
+  }
+
   public quickLogToday(trackerId: string): AppData {
     const tracker = this.data.trackers.find((t) => t.id === trackerId);
     if (!tracker) return this.getData();
@@ -1025,6 +1122,27 @@ export class LocalJsonStore {
       }
     }
     this.data.breaks = Array.from(breakMap.values());
+
+    const focusMap = new Map(
+      (this.data.focusSessions ?? []).map((s) => [s.id, s])
+    );
+    for (const session of incoming.focusSessions ?? []) {
+      if (!focusMap.has(session.id)) {
+        focusMap.set(session.id, session);
+      }
+    }
+    this.data.focusSessions = Array.from(focusMap.values());
+
+    const packMap = new Map(
+      (this.data.templatePacks ?? []).map((p) => [p.id, p])
+    );
+    for (const pack of incoming.templatePacks ?? []) {
+      if (!packMap.has(pack.id)) {
+        packMap.set(pack.id, pack);
+      }
+    }
+    this.data.templatePacks = Array.from(packMap.values());
+
     this.syncBreaksAndPruneTasks();
     return { ok: true, data: this.persist() };
   }

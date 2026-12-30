@@ -4,6 +4,11 @@ import {
 } from './aggregations';
 import { PALETTE_IDS } from './palettes';
 import { normalizeCombo, VALID_SHORTCUT_IDS } from './shortcuts';
+import {
+  createStarterTemplatePacks,
+  MAX_IMPORTED_PACK_ITEMS,
+  sanitizeStoredTemplateItem
+} from './trackerTemplates';
 import { entryKey } from './types';
 import type {
   AiSettings,
@@ -15,11 +20,15 @@ import type {
   ContributionEntry,
   CustomHoliday,
   DayTask,
+  FocusSessionRecord,
   Language,
   NotificationSoundMode,
   NotificationSoundSettings,
   PaletteId,
   ReminderSettings,
+  StarterTemplatePackId,
+  StoredTemplateItem,
+  StoredTemplatePack,
   Tracker,
   TrackerSegment,
   UserProfile,
@@ -76,7 +85,7 @@ export function sanitizeActiveDays(
 
 export function createDefaultProfile(lang: Language): UserProfile {
   return {
-    displayName: lang === 'vi' ? 'Người dùng Local' : 'Local Creator',
+    displayName: lang === 'vi' ? 'Người dùng' : 'Creator',
     handle: '@local',
     bio:
       lang === 'vi'
@@ -157,6 +166,9 @@ export function createDefaultAppData(lang: Language = 'en'): AppData {
       defaultView: 'day',
       storageMode: 'userData',
       onboardingCompleted: false,
+      tutorialCompleted: false,
+      burnoutIndicatorEnabled: true,
+      dailyWorkloadLimitHours: 8,
       reminder: createDefaultReminder(),
       ai: createDefaultAiSettings()
     },
@@ -164,7 +176,9 @@ export function createDefaultAppData(lang: Language = 'en'): AppData {
     entries: {},
     dayTasks: [],
     breaks: [],
-    customHolidays: []
+    customHolidays: [],
+    focusSessions: [],
+    templatePacks: createStarterTemplatePacks(lang)
   };
 }
 
@@ -519,11 +533,25 @@ export function validateAndNormalizeAppData(raw: unknown): {
       rawSettings.onboardingCompleted === undefined
         ? true
         : Boolean(rawSettings.onboardingCompleted),
+    tutorialCompleted:
+      rawSettings.tutorialCompleted === undefined
+        ? rawSettings.onboardingCompleted === undefined
+          ? true
+          : Boolean(rawSettings.onboardingCompleted)
+        : Boolean(rawSettings.tutorialCompleted),
     reduceMotion: Boolean(rawSettings.reduceMotion),
     tetrisOverlapLayout:
       rawSettings.tetrisOverlapLayout === undefined
         ? true
         : Boolean(rawSettings.tetrisOverlapLayout),
+    burnoutIndicatorEnabled:
+      rawSettings.burnoutIndicatorEnabled === undefined
+        ? true
+        : Boolean(rawSettings.burnoutIndicatorEnabled),
+    dailyWorkloadLimitHours: (() => {
+      const n = Math.round(Number(rawSettings.dailyWorkloadLimitHours));
+      return Number.isFinite(n) && n >= 4 && n <= 14 ? n : 8;
+    })(),
     reminder,
     ai,
     shortcuts: normalizeShortcutsMap(rawSettings.shortcuts)
@@ -771,6 +799,110 @@ export function validateAndNormalizeAppData(raw: unknown): {
     }
   }
 
+  const focusSessions: FocusSessionRecord[] = [];
+  if (Array.isArray(obj.focusSessions)) {
+    const seenFocusIds = new Set<string>();
+    for (const rawSession of obj.focusSessions) {
+      if (!rawSession || typeof rawSession !== 'object') continue;
+      const fs = rawSession as Record<string, unknown>;
+      const id = typeof fs.id === 'string' && fs.id.trim() ? fs.id.trim() : '';
+      const date = typeof fs.date === 'string' && DATE_RE.test(fs.date) ? fs.date : '';
+      const durationSeconds = Math.round(Number(fs.durationSeconds));
+      const kind =
+        fs.kind === 'task' || fs.kind === 'tracker' || fs.kind === 'free'
+          ? fs.kind
+          : 'free';
+      if (
+        !id ||
+        seenFocusIds.has(id) ||
+        !date ||
+        !Number.isFinite(durationSeconds) ||
+        durationSeconds <= 0
+      ) {
+        continue;
+      }
+      seenFocusIds.add(id);
+      const endedAt =
+        typeof fs.endedAt === 'string' && fs.endedAt.trim()
+          ? fs.endedAt
+          : new Date().toISOString();
+      const startedAt =
+        typeof fs.startedAt === 'string' && fs.startedAt.trim()
+          ? fs.startedAt
+          : endedAt;
+      focusSessions.push({
+        id,
+        date,
+        startedAt,
+        endedAt,
+        durationSeconds,
+        kind,
+        title: typeof fs.title === 'string' ? fs.title.trim() : '',
+        taskId:
+          typeof fs.taskId === 'string' && fs.taskId.trim()
+            ? fs.taskId.trim()
+            : undefined,
+        trackerId:
+          typeof fs.trackerId === 'string' && fs.trackerId.trim()
+            ? fs.trackerId.trim()
+            : undefined,
+        palette: isPaletteId(fs.palette) ? fs.palette : 'sage'
+      });
+    }
+  }
+
+  const validStarterIds: StarterTemplatePackId[] = [
+    'student',
+    'work',
+    'wellness',
+    'sprint'
+  ];
+  let templatePacks: StoredTemplatePack[];
+  if (obj.templatePacks === undefined) {
+    templatePacks = createStarterTemplatePacks(lang);
+  } else if (Array.isArray(obj.templatePacks)) {
+    templatePacks = [];
+    const seenPackIds = new Set<string>();
+    for (const rawPack of obj.templatePacks) {
+      if (!rawPack || typeof rawPack !== 'object') continue;
+      const pk = rawPack as Record<string, unknown>;
+      const id = typeof pk.id === 'string' && pk.id.trim() ? pk.id.trim() : '';
+      const name = typeof pk.name === 'string' && pk.name.trim() ? pk.name.trim() : '';
+      if (!id || !name || seenPackIds.has(id)) continue;
+      if (!Array.isArray(pk.items)) continue;
+      const items: StoredTemplateItem[] = [];
+      for (const rawItem of pk.items.slice(0, MAX_IMPORTED_PACK_ITEMS)) {
+        const clean = sanitizeStoredTemplateItem(rawItem);
+        if (clean) items.push(clean);
+      }
+      if (items.length === 0) continue;
+      seenPackIds.add(id);
+      const author =
+        typeof pk.author === 'string' && pk.author.trim()
+          ? pk.author.trim()
+          : undefined;
+      const starterId = validStarterIds.includes(
+        pk.starterId as StarterTemplatePackId
+      )
+        ? (pk.starterId as StarterTemplatePackId)
+        : undefined;
+      templatePacks.push({
+        id,
+        name,
+        ...(author ? { author } : {}),
+        accent: isPaletteId(pk.accent) ? pk.accent : items[0]?.palette ?? 'sage',
+        ...(starterId ? { starterId } : {}),
+        items,
+        createdAt:
+          typeof pk.createdAt === 'string' && pk.createdAt.trim()
+            ? pk.createdAt
+            : new Date().toISOString()
+      });
+    }
+  } else {
+    templatePacks = createStarterTemplatePacks(lang);
+  }
+
   return {
     valid: true,
     data: {
@@ -781,7 +913,9 @@ export function validateAndNormalizeAppData(raw: unknown): {
       entries,
       dayTasks,
       breaks,
-      customHolidays
+      customHolidays,
+      focusSessions,
+      templatePacks
     }
   };
 }

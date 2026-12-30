@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { RotateCcw, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { buildDemoSandboxData } from '../../shared/demoData';
 import { PALETTES } from '../../shared/palettes';
 import {
   addDays,
@@ -37,6 +38,8 @@ import {
 } from './utils/notificationSound';
 import {
   computeTaskDefaultMinutes,
+  formatFocusHoursShort,
+  MIN_RECORDED_FOCUS_SECONDS,
   type FocusTarget,
   type FocusTimerMode
 } from '../../shared/focusUtils';
@@ -44,6 +47,7 @@ import {
   FocusModeView,
   type FocusSessionState
 } from './components/FocusModeView';
+import { FocusLaunchModal } from './components/FocusLaunchModal';
 import { TaskNotificationBanner } from './components/TaskNotificationBanner';
 import { AiChatWidget } from './components/AiChatWidget';
 import { BreakModal } from './components/BreakModal';
@@ -58,10 +62,18 @@ import { OverallCalendarView } from './components/OverallCalendarView';
 import { ProfileModal } from './components/ProfileModal';
 import { SettingsModal } from './components/SettingsModal';
 import type { SettingsTab } from './components/SettingsModal';
+import { ShareCardModal } from './components/ShareCardModal';
 import { Sidebar } from './components/Sidebar';
+import { TemplatePackModal } from './components/TemplatePackModal';
+import { TutorialTour } from './components/TutorialTour';
 import { TodayTimelineView } from './components/TodayTimelineView';
 import { TrackerDetailView } from './components/TrackerDetailView';
 import { TrackerModal } from './components/TrackerModal';
+import {
+  buildTrackerInputFromExported,
+  filterNewExportedItems,
+  resolveStoredPackItems
+} from '../../shared/trackerTemplates';
 import { useAppData } from './hooks/useAppData';
 
 export default function App() {
@@ -88,6 +100,10 @@ export default function App() {
     deleteBreak,
     createCustomHoliday,
     deleteCustomHoliday,
+    createFocusSession,
+    createTemplatePack,
+    deleteTemplatePack,
+    restoreStarterTemplatePacks,
     applyAiPlan,
     undoAiPlan,
     reloadData
@@ -110,8 +126,11 @@ export default function App() {
   const [trackerModalState, setTrackerModalState] = useState<{
     open: boolean;
     editing?: Tracker;
+    initialTemplate?: Omit<Tracker, 'id' | 'createdAt'>;
   }>({ open: false });
+  const [templateModalOpen, setTemplateModalOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [shareCardOpen, setShareCardOpen] = useState(false);
   const [aiModalOpen, setAiModalOpen] = useState(false);
   const [activeTaskNotif, setActiveTaskNotif] =
     useState<TaskNotificationPayload | null>(null);
@@ -122,6 +141,13 @@ export default function App() {
     () => new Set()
   );
   const [focusSession, setFocusSession] = useState<FocusSessionState | null>(null);
+  const [pendingFocusTarget, setPendingFocusTarget] = useState<FocusTarget | null>(null);
+  const focusSessionRef = useRef<FocusSessionState | null>(null);
+  focusSessionRef.current = focusSession;
+  const [tutorialOpen, setTutorialOpen] = useState(false);
+  const [tutorialForceDemo, setTutorialForceDemo] = useState<boolean | null>(null);
+  const [focusSavedToast, setFocusSavedToast] = useState<string | null>(null);
+  const focusToastTimerRef = useRef<number | null>(null);
   const [undoDeletedTasks, setUndoDeletedTasks] = useState<
     Array<{
       task: DayTask;
@@ -210,17 +236,32 @@ export default function App() {
 
   const startFocusSession = (target: FocusTarget) => {
     setDayDrawerDate(null);
+    setPendingFocusTarget(target);
+  };
+
+  const handleConfirmFocusLaunch = (opts: {
+    launchAs: 'full' | 'corner';
+    mode: FocusTimerMode;
+    targetSeconds: number;
+  }) => {
+    if (!pendingFocusTarget) return;
+    const target = pendingFocusTarget;
+    setPendingFocusTarget(null);
+    const safeTarget = Math.max(1, Math.floor(opts.targetSeconds));
     setFocusSession({
       target,
-      status: 'full',
-      mode: 'stopwatch',
+      status: opts.launchAs,
+      mode: opts.mode,
       running: true,
       startedAtMs: Date.now(),
       elapsedBeforeMs: 0,
-      targetSeconds: target.defaultMinutes * 60,
+      targetSeconds: safeTarget,
       notifiedTimeUp: false,
       muted: false
     });
+    if (opts.launchAs === 'corner') {
+      void window.api.showFocusOverlay?.(true);
+    }
   };
 
   const handleStartFocusTask = (task: DayTask) => {
@@ -289,7 +330,39 @@ export default function App() {
     });
   };
 
-  const handleFocusReset = () => {
+  const persistFocusSession = async (
+    active: FocusSessionState,
+    elapsedSeconds: number
+  ) => {
+    const safeSeconds = Math.floor(elapsedSeconds);
+    if (!data || safeSeconds < MIN_RECORDED_FOCUS_SECONDS) return;
+    const endedMs = Date.now();
+    const startedMs = Math.max(0, endedMs - safeSeconds * 1000);
+    await createFocusSession({
+      date: getTodayString(),
+      startedAt: new Date(startedMs).toISOString(),
+      endedAt: new Date(endedMs).toISOString(),
+      durationSeconds: safeSeconds,
+      kind: active.target.kind,
+      title: active.target.title,
+      taskId: active.target.task?.id,
+      trackerId: active.target.tracker?.id ?? active.target.task?.trackerId,
+      palette: active.target.palette
+    });
+    const label = formatFocusHoursShort(safeSeconds, data.settings.language);
+    setFocusSavedToast(t('focus.savedToast', { duration: label }));
+    if (focusToastTimerRef.current) window.clearTimeout(focusToastTimerRef.current);
+    focusToastTimerRef.current = window.setTimeout(() => {
+      setFocusSavedToast(null);
+      focusToastTimerRef.current = null;
+    }, 3500);
+  };
+
+  const handleFocusReset = (elapsedSeconds: number) => {
+    const active = focusSession;
+    if (active && elapsedSeconds >= MIN_RECORDED_FOCUS_SECONDS) {
+      void persistFocusSession(active, elapsedSeconds);
+    }
     setFocusSession((prev) =>
       prev
         ? {
@@ -318,12 +391,12 @@ export default function App() {
     );
   };
 
-  const handleFocusChangeTargetMinutes = (minutes: number) => {
+  const handleFocusChangeTargetSeconds = (seconds: number) => {
     setFocusSession((prev) =>
       prev
         ? {
             ...prev,
-            targetSeconds: Math.max(60, minutes * 60),
+            targetSeconds: Math.max(0, Math.floor(seconds)),
             running: false,
             startedAtMs: null,
             elapsedBeforeMs: 0,
@@ -369,10 +442,21 @@ export default function App() {
     });
   };
 
-  const handleFocusComplete = async () => {
+  const handleFocusClose = (elapsedSeconds: number) => {
+    const active = focusSession;
+    setFocusSession(null);
+    if (active && elapsedSeconds >= MIN_RECORDED_FOCUS_SECONDS) {
+      void persistFocusSession(active, elapsedSeconds);
+    }
+  };
+
+  const handleFocusComplete = async (elapsedSeconds: number) => {
     const active = focusSession;
     if (!active || !data) return;
     setFocusSession(null);
+    if (elapsedSeconds >= MIN_RECORDED_FOCUS_SECONDS) {
+      await persistFocusSession(active, elapsedSeconds);
+    }
     if (active.target.kind === 'task' && active.target.task) {
       await handleToggleDayTask(active.target.task);
     } else if (active.target.kind === 'tracker' && active.target.tracker) {
@@ -405,6 +489,69 @@ export default function App() {
       ? 'reduced'
       : 'full';
   }, [data?.settings.reduceMotion]);
+
+  // Sync Focus Session state to the always-on-top Desktop Corner Tag window
+  useEffect(() => {
+    if (!window.api.syncFocusOverlay) return;
+    if (!focusSession) {
+      void window.api.syncFocusOverlay({
+        active: false,
+        visible: false,
+        mode: 'stopwatch',
+        running: false,
+        startedAtMs: null,
+        elapsedBeforeMs: 0,
+        targetSeconds: 1500,
+        title: '',
+        isFreeFocus: true,
+        swatch: PALETTES.sage.swatch,
+        isDark
+      });
+      return;
+    }
+    const swatch =
+      (PALETTES[focusSession.target.palette] ?? PALETTES.sage).swatch;
+    void window.api.syncFocusOverlay({
+      active: true,
+      visible: focusSession.status === 'corner',
+      mode: focusSession.mode,
+      running: focusSession.running,
+      startedAtMs: focusSession.startedAtMs,
+      elapsedBeforeMs: focusSession.elapsedBeforeMs,
+      targetSeconds: focusSession.targetSeconds,
+      title: focusSession.target.title,
+      isFreeFocus: focusSession.target.kind === 'free',
+      swatch,
+      isDark
+    });
+  }, [focusSession, isDark]);
+
+  // Listen for actions triggered from the Desktop Corner Tag or System Tray
+  useEffect(() => {
+    if (!window.api.onFocusOverlayAction) return;
+    return window.api.onFocusOverlayAction((action) => {
+      const current = focusSessionRef.current;
+      if (!current) return;
+      const now = Date.now();
+      const elapsedMs =
+        current.running && current.startedAtMs !== null
+          ? current.elapsedBeforeMs + Math.max(0, now - current.startedAtMs)
+          : current.elapsedBeforeMs;
+      const elapsedSeconds = Math.floor(elapsedMs / 1000);
+
+      if (action.type === 'toggleRun') {
+        handleFocusToggleRun();
+      } else if (action.type === 'expand') {
+        setFocusSession((prev) => (prev ? { ...prev, status: 'full' } : null));
+      } else if (action.type === 'hide') {
+        setFocusSession((prev) => (prev ? { ...prev, status: 'hidden' } : null));
+      } else if (action.type === 'close') {
+        handleFocusClose(elapsedSeconds);
+      } else if (action.type === 'complete') {
+        void handleFocusComplete(elapsedSeconds);
+      }
+    });
+  }, [data]);
 
   // Listen for Day Task notifications from Main Process
   useEffect(() => {
@@ -579,6 +726,11 @@ export default function App() {
       null
     );
   }, [data]);
+
+  const demoSandboxData = useMemo(() => {
+    if (!data || !tutorialOpen) return null;
+    return buildDemoSandboxData(data, getTodayString());
+  }, [tutorialOpen, data]);
 
   if (!data) {
     return (
@@ -811,20 +963,99 @@ export default function App() {
         onComplete={async (profilePatch) => {
           await updateProfile(profilePatch);
           await updateSettings({ onboardingCompleted: true });
+          setTutorialOpen(true);
         }}
       />
     );
   }
 
+  const tutorialUsesDemo =
+    tutorialOpen &&
+    (tutorialForceDemo !== null
+      ? tutorialForceDemo
+      : data.trackers.length === 0);
+
+  const displayData =
+    tutorialUsesDemo && demoSandboxData ? demoSandboxData : data;
+
+  const handleKeepDemoData = async () => {
+    if (!demoSandboxData) return;
+    const idMap = new Map<string, string>();
+    for (const tr of demoSandboxData.trackers) {
+      const { id: oldId, createdAt: _c, ...input } = tr;
+      const updated = await createTracker(input);
+      const created = updated.trackers[updated.trackers.length - 1];
+      if (created) idMap.set(oldId, created.id);
+    }
+    for (const entry of Object.values(demoSandboxData.entries)) {
+      const mappedId = idMap.get(entry.trackerId);
+      if (!mappedId) continue;
+      await upsertEntry({
+        trackerId: mappedId,
+        date: entry.date,
+        value: entry.value,
+        note: entry.note
+      });
+    }
+    const taskInputs = demoSandboxData.dayTasks.map(
+      ({ id: _id, createdAt: _c, updatedAt: _u, trackerId, ...rest }) => ({
+        ...rest,
+        trackerId: trackerId ? idMap.get(trackerId) : undefined
+      })
+    );
+    if (taskInputs.length > 0) {
+      await upsertDayTasksBatch(taskInputs);
+    }
+    for (const bp of demoSandboxData.breaks) {
+      const mappedIds = bp.trackerIds
+        .map((id) => idMap.get(id))
+        .filter((x): x is string => Boolean(x));
+      await createBreak({
+        name: bp.name,
+        from: bp.from,
+        to: bp.to,
+        segments: bp.segments?.map((s) => ({
+          ...s,
+          trackerIds: s.trackerIds
+            ?.map((id) => idMap.get(id))
+            .filter((x): x is string => Boolean(x))
+        })),
+        trackerIds: mappedIds,
+        note: bp.note
+      });
+    }
+    for (const fs of demoSandboxData.focusSessions) {
+      await createFocusSession({
+        date: fs.date,
+        startedAt: fs.startedAt,
+        endedAt: fs.endedAt,
+        durationSeconds: fs.durationSeconds,
+        kind: fs.kind,
+        title: fs.title,
+        trackerId: fs.trackerId ? idMap.get(fs.trackerId) : undefined,
+        palette: fs.palette
+      });
+    }
+    setTutorialOpen(false);
+    setTutorialForceDemo(null);
+    await updateSettings({ tutorialCompleted: true });
+  };
+
   return (
     <div className="h-full flex overflow-hidden app-canvas">
       <Sidebar
-        data={data}
+        data={displayData}
         isDark={isDark}
         onSelectPage={handleSelectPage}
         onOpenFocus={handleOpenFreeFocus}
         isFocusActive={Boolean(focusSession)}
+        onOpenTutorial={() => {
+          if (focusSession) setFocusSession(null);
+          setTutorialForceDemo(null);
+          setTutorialOpen(true);
+        }}
         onAddTracker={() => setTrackerModalState({ open: true })}
+        onOpenTemplates={() => setTemplateModalOpen(true)}
         onOpenAiPrompt={() => setAiModalOpen((v) => !v)}
         onOpenSettings={() => {
           setSettingsInitialTab('general');
@@ -857,7 +1088,7 @@ export default function App() {
           data.settings.activePage === 'today' ||
           data.settings.activePage === 'dashboard' ||
           data.settings.activePage === 'settings'
-            ? 'p-5 overflow-hidden flex flex-col'
+            ? 'p-4 overflow-hidden flex flex-col'
             : 'p-6 overflow-y-auto'
         }`}
       >
@@ -874,7 +1105,7 @@ export default function App() {
         >
           {data.settings.activePage === 'dashboard' && (
             <DashboardView
-              data={data}
+              data={displayData}
               isDark={isDark}
               onOpenTracker={(id) => handleSelectPage('tracker', id)}
               onOpenDayDrawer={(date) => setDayDrawerDate(date)}
@@ -894,6 +1125,15 @@ export default function App() {
               }
               onToggleDayTask={handleToggleDayTask}
               onFocusTask={handleStartFocusTask}
+              onFocusTracker={handleStartFocusTracker}
+              onOpenFocus={handleOpenFreeFocus}
+              onOpenShareCard={() => setShareCardOpen(true)}
+              onPlanBreak={() => setBreakModalState({ open: true })}
+              onOpenDaySchedule={(date) => {
+                setScheduleDate(date);
+                setHighlightedDate(date);
+                handleSelectPage('today');
+              }}
               onDeleteDayTask={async (taskId) => {
                 await deleteDayTask(taskId);
               }}
@@ -902,7 +1142,7 @@ export default function App() {
 
           {data.settings.activePage === 'today' && (
             <TodayTimelineView
-              data={data}
+              data={displayData}
               selectedDate={scheduleDate}
               highlightedDate={highlightedDate}
               onClearHighlight={() => setHighlightedDate(null)}
@@ -942,7 +1182,7 @@ export default function App() {
 
           {data.settings.activePage === 'calendar' && (
             <OverallCalendarView
-              data={data}
+              data={displayData}
               onOpenDayDrawer={(date) => setDayDrawerDate(date)}
               onOpenDaySchedule={(date) => {
                 setScheduleDate(date);
@@ -1035,6 +1275,10 @@ export default function App() {
               }}
               onImportIcs={handleOpenIcsImport}
               onDataImported={reloadData}
+              onStartTutorial={() => {
+                handleSelectPage('dashboard');
+                setTutorialOpen(true);
+              }}
             />
           )}
 
@@ -1210,6 +1454,7 @@ export default function App() {
       {trackerModalState.open && (
         <TrackerModal
           tracker={trackerModalState.editing}
+          initialTemplate={trackerModalState.initialTemplate}
           earliestEntryDate={(() => {
             const editing = trackerModalState.editing;
             if (!editing) return null;
@@ -1224,6 +1469,10 @@ export default function App() {
           })()}
           weekStart={data.settings.weekStart}
           isDark={isDark}
+          onOpenTemplates={() => {
+            setTrackerModalState({ open: false });
+            setTemplateModalOpen(true);
+          }}
           onClose={() => setTrackerModalState({ open: false })}
           onSave={async (payload, existingId) => {
             if (existingId && trackerModalState.editing) {
@@ -1242,6 +1491,69 @@ export default function App() {
         />
       )}
 
+      {templateModalOpen && (
+        <TemplatePackModal
+          language={data.settings.language}
+          weekStart={data.settings.weekStart}
+          templatePacks={data.templatePacks ?? []}
+          existingTrackers={data.trackers}
+          defaultAuthor={data.profile.displayName}
+          onClose={() => setTemplateModalOpen(false)}
+          onSelectSingle={(item) => {
+            setTemplateModalOpen(false);
+            setTrackerModalState({
+              open: true,
+              initialTemplate: buildTrackerInputFromExported(item, getTodayString())
+            });
+          }}
+          onAddPack={async (pack) => {
+            const today = getTodayString();
+            const items = resolveStoredPackItems(pack, data.settings.language);
+            const toAdd = filterNewExportedItems(items, data.trackers);
+            for (const item of toAdd) {
+              await createTracker(buildTrackerInputFromExported(item, today));
+            }
+            setTemplateModalOpen(false);
+            if (toAdd.length > 0) {
+              setFocusSavedToast(
+                t('templates.addedToast', { count: toAdd.length })
+              );
+              if (focusToastTimerRef.current) {
+                window.clearTimeout(focusToastTimerRef.current);
+              }
+              focusToastTimerRef.current = window.setTimeout(() => {
+                setFocusSavedToast(null);
+                focusToastTimerRef.current = null;
+              }, 3500);
+            }
+          }}
+          onCreatePack={async (input) => {
+            const next = await createTemplatePack(input);
+            const created =
+              next.templatePacks[next.templatePacks.length - 1] ?? null;
+            if (created) {
+              setFocusSavedToast(
+                t('templates.savedPackToast', { name: created.name })
+              );
+              if (focusToastTimerRef.current) {
+                window.clearTimeout(focusToastTimerRef.current);
+              }
+              focusToastTimerRef.current = window.setTimeout(() => {
+                setFocusSavedToast(null);
+                focusToastTimerRef.current = null;
+              }, 3000);
+            }
+            return created;
+          }}
+          onDeletePack={async (packId) => {
+            await deleteTemplatePack(packId);
+          }}
+          onRestoreStarterPacks={async () => {
+            await restoreStarterTemplatePacks();
+          }}
+        />
+      )}
+
       {profileModalOpen && (
         <ProfileModal
           profile={data.profile}
@@ -1249,6 +1561,13 @@ export default function App() {
           onSave={async (partial) => {
             await updateProfile(partial);
           }}
+        />
+      )}
+
+      {shareCardOpen && (
+        <ShareCardModal
+          data={displayData}
+          onClose={() => setShareCardOpen(false)}
         />
       )}
 
@@ -1355,36 +1674,90 @@ export default function App() {
         );
       })()}
 
+      {pendingFocusTarget && (
+        <FocusLaunchModal
+          target={pendingFocusTarget}
+          onClose={() => setPendingFocusTarget(null)}
+          onLaunch={handleConfirmFocusLaunch}
+        />
+      )}
+
       {focusSession && (
         <FocusModeView
           session={focusSession}
           onToggleRun={handleFocusToggleRun}
           onReset={handleFocusReset}
           onChangeMode={handleFocusChangeMode}
-          onChangeTargetMinutes={handleFocusChangeTargetMinutes}
+          onChangeTargetSeconds={handleFocusChangeTargetSeconds}
           onAdd5Minutes={handleFocusAdd5Minutes}
           onToggleMute={() =>
             setFocusSession((prev) =>
               prev ? { ...prev, muted: !prev.muted } : null
             )
           }
-          onMinimize={() =>
+          onMinimize={() => {
+            void window.api.hideFocusOverlay?.();
             setFocusSession((prev) =>
               prev ? { ...prev, status: 'mini' } : null
-            )
-          }
-          onExpand={() =>
+            );
+          }}
+          onCornerTag={() => {
+            setFocusSession((prev) =>
+              prev ? { ...prev, status: 'corner' } : null
+            );
+            void window.api.showFocusOverlay?.(true);
+          }}
+          onHideBackground={() => {
+            void window.api.hideFocusOverlay?.();
+            setFocusSession((prev) =>
+              prev ? { ...prev, status: 'hidden' } : null
+            );
+          }}
+          onExpand={() => {
+            void window.api.hideFocusOverlay?.();
             setFocusSession((prev) =>
               prev ? { ...prev, status: 'full' } : null
-            )
-          }
-          onClose={() => setFocusSession(null)}
-          onComplete={() => {
-            handleFocusComplete();
+            );
+          }}
+          onClose={(elapsedSeconds) => handleFocusClose(elapsedSeconds)}
+          onComplete={(elapsedSeconds) => {
+            void handleFocusComplete(elapsedSeconds);
           }}
           onTimeUp={handleFocusTimeUp}
         />
       )}
+
+      {focusSavedToast && (
+        <div
+          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[120] surface-card rounded-2xl px-4 py-2.5 shadow-2xl flex items-center gap-2 text-xs font-semibold animate-toast-in"
+          style={{ borderColor: 'var(--accent-border)' }}
+        >
+          <span
+            className="w-2 h-2 rounded-full shrink-0"
+            style={{ backgroundColor: 'var(--accent)' }}
+          />
+          <span>{focusSavedToast}</span>
+        </div>
+      )}
+
+      <TutorialTour
+        open={tutorialOpen}
+        activePage={data.settings.activePage}
+        isDemoActive={tutorialUsesDemo}
+        canToggleDemo={data.trackers.length > 0}
+        canKeepDemo={data.trackers.length === 0 && tutorialUsesDemo}
+        soundSettings={data.settings.reminder.sound}
+        onToggleDemo={() => setTutorialForceDemo((v) => !(v ?? false))}
+        onKeepDemo={handleKeepDemoData}
+        onNavigatePage={(page) => handleSelectPage(page)}
+        onClose={() => {
+          setTutorialOpen(false);
+          setTutorialForceDemo(null);
+          if (!data.settings.tutorialCompleted) {
+            void updateSettings({ tutorialCompleted: true });
+          }
+        }}
+      />
 
       {icsError && (
         <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[70] px-4 py-2.5 rounded-xl text-xs font-semibold bg-rose-500 text-white shadow-lg animate-toast-in">

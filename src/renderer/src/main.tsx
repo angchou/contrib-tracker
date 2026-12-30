@@ -10,9 +10,17 @@ import ReactDOM from 'react-dom/client';
 import './i18n';
 import './styles/index.css';
 import App from './App';
+import { FocusOverlayWidget } from './components/FocusOverlayWidget';
+
+const isFocusOverlay =
+  new URLSearchParams(window.location.search).get('focusOverlay') === '1';
+
+if (isFocusOverlay) {
+  document.documentElement.classList.add('focus-overlay-mode');
+}
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <App />
+    {isFocusOverlay ? <FocusOverlayWidget /> : <App />}
   </React.StrictMode>
 );

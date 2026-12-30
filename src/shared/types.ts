@@ -433,6 +433,43 @@ export interface DayTask {
   updatedAt: string;
 }
 
+export interface FocusSessionRecord {
+  id: string;
+  date: string; // Local 'YYYY-MM-DD'
+  startedAt: string; // ISO string
+  endedAt: string; // ISO string
+  durationSeconds: number;
+  kind: 'task' | 'tracker' | 'free';
+  title: string;
+  taskId?: string;
+  trackerId?: string;
+  palette: PaletteId;
+}
+
+export type StarterTemplatePackId = 'student' | 'work' | 'wellness' | 'sprint';
+
+export interface StoredTemplateItem {
+  name: string;
+  description?: string;
+  mode: TrackerMode;
+  activeDays: number[]; // 0 (Sun) .. 6 (Sat)
+  unit?: string;
+  palette: PaletteId;
+  thresholds: Thresholds;
+  weeklyTarget: number | null;
+  monthlyTarget: number | null;
+}
+
+export interface StoredTemplatePack {
+  id: string;
+  name: string;
+  author?: string;
+  accent?: PaletteId;
+  starterId?: StarterTemplatePackId;
+  items: StoredTemplateItem[];
+  createdAt: string;
+}
+
 export interface AppSettings {
   language: Language;
   theme: ThemeMode;
@@ -445,8 +482,11 @@ export interface AppSettings {
   defaultView: ViewMode;
   storageMode: StorageMode;
   onboardingCompleted: boolean;
+  tutorialCompleted?: boolean;
   reduceMotion?: boolean;
   tetrisOverlapLayout?: boolean;
+  burnoutIndicatorEnabled?: boolean;
+  dailyWorkloadLimitHours?: number;
   reminder: ReminderSettings;
   ai: AiSettings;
   shortcuts?: Record<string, string>;
@@ -461,6 +501,8 @@ export interface AppData {
   dayTasks: DayTask[];
   breaks: BreakPeriod[];
   customHolidays: CustomHoliday[];
+  focusSessions: FocusSessionRecord[];
+  templatePacks: StoredTemplatePack[];
 }
 
 export interface AppRuntimeInfo {
@@ -511,6 +553,32 @@ export interface ActionResult<T = void> {
   data?: T;
 }
 
+export interface FocusOverlaySnapshot {
+  active: boolean;
+  visible: boolean;
+  edge?: 'left' | 'right';
+  mode: 'stopwatch' | 'countdown';
+  running: boolean;
+  startedAtMs: number | null;
+  elapsedBeforeMs: number;
+  targetSeconds: number;
+  title: string;
+  isFreeFocus: boolean;
+  swatch: string;
+  isDark: boolean;
+}
+
+export type FocusOverlayAction =
+  | { type: 'toggleRun' }
+  | { type: 'expand' }
+  | { type: 'hide' }
+  | { type: 'close' }
+  | { type: 'complete' }
+  | { type: 'dragStart' }
+  | { type: 'dragMove'; dx: number; dy: number }
+  | { type: 'dragEnd' }
+  | { type: 'snapCorner'; corner: 'tl' | 'tr' | 'bl' | 'br' };
+
 export interface ElectronApi {
   getData: () => Promise<AppData>;
   getAppInfo: () => Promise<AppRuntimeInfo>;
@@ -546,6 +614,26 @@ export interface ElectronApi {
   ) => Promise<AppData>;
   updateCustomHoliday: (holiday: CustomHoliday) => Promise<AppData>;
   deleteCustomHoliday: (holidayId: string) => Promise<AppData>;
+  createFocusSession: (
+    input: Omit<FocusSessionRecord, 'id'>
+  ) => Promise<AppData>;
+  deleteFocusSession: (sessionId: string) => Promise<AppData>;
+  createTemplatePack: (
+    input: Omit<StoredTemplatePack, 'id' | 'createdAt'>
+  ) => Promise<AppData>;
+  deleteTemplatePack: (packId: string) => Promise<AppData>;
+  restoreStarterTemplatePacks: () => Promise<AppData>;
+  syncFocusOverlay: (snapshot: FocusOverlaySnapshot) => Promise<void>;
+  showFocusOverlay: (minimizeMain?: boolean) => Promise<void>;
+  hideFocusOverlay: () => Promise<void>;
+  sendFocusOverlayAction: (action: FocusOverlayAction) => Promise<void>;
+  getFocusOverlaySnapshot: () => Promise<FocusOverlaySnapshot | null>;
+  onFocusOverlayState: (
+    callback: (snapshot: FocusOverlaySnapshot) => void
+  ) => () => void;
+  onFocusOverlayAction: (
+    callback: (action: FocusOverlayAction) => void
+  ) => () => void;
   getAiKeyStatus: () => Promise<{ hasKey: boolean; encrypted: boolean }>;
   setAiApiKey: (apiKey: string) => Promise<ActionResult<{ hasKey: boolean; encrypted: boolean }>>;
   aiTestConnection: () => Promise<ActionResult<string>>;

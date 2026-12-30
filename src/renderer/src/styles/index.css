@@ -67,6 +67,14 @@
   }
 }
 
+html.focus-overlay-mode,
+html.focus-overlay-mode body,
+html.focus-overlay-mode #root {
+  background: transparent !important;
+  background-color: transparent !important;
+  overflow: hidden !important;
+}
+
 /* Telegram-style circular theme reveal via View Transitions API */
 ::view-transition-old(root),
 ::view-transition-new(root) {

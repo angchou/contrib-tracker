@@ -91,6 +91,7 @@ interface SettingsModalProps {
   onDeleteCustomHoliday: (holidayId: string) => Promise<void>;
   onImportIcs: () => Promise<void>;
   onDataImported: () => Promise<void>;
+  onStartTutorial?: () => void;
 }
 
 export type SettingsTab = 'general' | 'ai' | 'breaks' | 'ended' | 'reminder' | 'storage' | 'shortcuts';
@@ -114,7 +115,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onCreateCustomHoliday,
   onDeleteCustomHoliday,
   onImportIcs,
-  onDataImported
+  onDataImported,
+  onStartTutorial
 }) => {
   const { t } = useTranslation();
   const [tab, setTab] = useState<SettingsTab>(initialTab);
@@ -491,6 +493,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 )}
               </div>
 
+              {onStartTutorial && (
+                <div className="p-3.5 rounded-2xl elevated-box flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="icon-chip !w-8 !h-8 shrink-0">
+                      <Compass className="w-4 h-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="ui-card-title font-semibold truncate">
+                        {t('tutorial.settingsTitle')}
+                      </div>
+                      <div
+                        className="ui-meta truncate"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        {t('tutorial.settingsDesc')}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onStartTutorial}
+                    className="ui-press px-3 py-1.5 rounded-xl ui-label font-semibold accent-btn shrink-0"
+                  >
+                    {t('tutorial.startTour')}
+                  </button>
+                </div>
+              )}
+
               <div className="space-y-2">
                 <label className="ui-card-title font-semibold block">
                   {t('settings.language')}
@@ -650,6 +680,76 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     ariaLabel={t('settings.tetrisOverlap')}
                   />
                 </div>
+              </div>
+
+              {/* Smart Workload / Anti-Burnout Indicator */}
+              <div className="p-4 rounded-2xl elevated-box space-y-3">
+                <div
+                  onClick={() =>
+                    onUpdateSettings({
+                      burnoutIndicatorEnabled: !(
+                        settings.burnoutIndicatorEnabled !== false
+                      )
+                    })
+                  }
+                  className="flex items-start justify-between gap-4 cursor-pointer"
+                >
+                  <div>
+                    <div className="ui-card-title font-semibold">
+                      {t('workload.settingsTitle')}
+                    </div>
+                    <div
+                      className="ui-label mt-0.5"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      {t('workload.settingsDesc')}
+                    </div>
+                  </div>
+                  <div className="mt-0.5">
+                    <ToggleSwitch
+                      checked={settings.burnoutIndicatorEnabled !== false}
+                      onChange={(checked) =>
+                        onUpdateSettings({ burnoutIndicatorEnabled: checked })
+                      }
+                      ariaLabel={t('workload.settingsTitle')}
+                    />
+                  </div>
+                </div>
+
+                {settings.burnoutIndicatorEnabled !== false && (
+                  <div className="space-y-1.5 pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+                    <div className="ui-meta font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                      {t('workload.dailyLimitLabel')}
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {([
+                        { hours: 7, label: t('workload.presetStudent') },
+                        { hours: 8, label: t('workload.presetBalanced') },
+                        { hours: 10, label: t('workload.presetSprint') }
+                      ] as const).map((preset) => {
+                        const active = (settings.dailyWorkloadLimitHours ?? 8) === preset.hours;
+                        return (
+                          <button
+                            key={preset.hours}
+                            type="button"
+                            onClick={() =>
+                              onUpdateSettings({
+                                dailyWorkloadLimitHours: preset.hours
+                              })
+                            }
+                            className={`py-2 px-2.5 rounded-xl ui-meta font-semibold border transition-colors ${
+                              active
+                                ? 'accent-soft-badge border-[var(--accent)]'
+                                : 'surface-card hover:bg-[var(--bg-hover)]'
+                            }`}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             </>
           )}

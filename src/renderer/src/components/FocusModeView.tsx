@@ -2,11 +2,15 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Check,
+  EyeOff,
+  GripVertical,
   Maximize2,
   Minimize2,
   Pause,
+  PictureInPicture2,
   Play,
   RotateCcw,
+  SlidersHorizontal,
   Star,
   Volume2,
   VolumeX,
@@ -15,14 +19,16 @@ import {
 import { useTranslation } from 'react-i18next';
 import {
   formatFocusClock,
+  formatFocusClockFull,
   type FocusTarget,
   type FocusTimerMode
 } from '../../../shared/focusUtils';
 import { PALETTES } from '../../../shared/palettes';
+import { FocusDurationPicker } from './FocusDurationPicker';
 
 export interface FocusSessionState {
   target: FocusTarget;
-  status: 'full' | 'mini';
+  status: 'full' | 'mini' | 'corner' | 'hidden';
   mode: FocusTimerMode;
   running: boolean;
   /** Epoch ms when the current running span started (null when paused) */
@@ -39,14 +45,16 @@ export interface FocusSessionState {
 interface FocusModeViewProps {
   session: FocusSessionState;
   onToggleRun: () => void;
-  onReset: () => void;
+  onReset: (elapsedSeconds: number) => void;
   onChangeMode: (mode: FocusTimerMode) => void;
-  onChangeTargetMinutes: (minutes: number) => void;
+  onChangeTargetSeconds: (seconds: number) => void;
   onAdd5Minutes: () => void;
   onToggleMute: () => void;
   onMinimize: () => void;
+  onCornerTag: () => void;
+  onHideBackground: () => void;
   onExpand: () => void;
-  onClose: () => void;
+  onClose: (elapsedSeconds: number) => void;
   onComplete: (elapsedSeconds: number) => void;
   onTimeUp: () => void;
 }
@@ -63,10 +71,12 @@ export const FocusModeView: React.FC<FocusModeViewProps> = ({
   onToggleRun,
   onReset,
   onChangeMode,
-  onChangeTargetMinutes,
+  onChangeTargetSeconds,
   onAdd5Minutes,
   onToggleMute,
   onMinimize,
+  onCornerTag,
+  onHideBackground,
   onExpand,
   onClose,
   onComplete,
@@ -75,8 +85,78 @@ export const FocusModeView: React.FC<FocusModeViewProps> = ({
   const { t } = useTranslation();
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [zenDimmed, setZenDimmed] = useState<boolean>(false);
+  const [editingDuration, setEditingDuration] = useState<boolean>(false);
   const idleTimerRef = useRef<number | null>(null);
   const timeUpFiredRef = useRef<boolean>(session.notifiedTimeUp);
+  const miniPillRef = useRef<HTMLDivElement | null>(null);
+  const [miniPos, setMiniPos] = useState<{ left: number; top: number } | null>(null);
+  const [isDraggingMini, setIsDraggingMini] = useState(false);
+  const didDragRef = useRef(false);
+
+  // Re-clamp dragged mini pill inside viewport on window resize
+  useEffect(() => {
+    if (session.status !== 'mini' || !miniPos) return;
+    const onResize = () => {
+      const el = miniPillRef.current;
+      const w = el?.offsetWidth ?? 260;
+      const h = el?.offsetHeight ?? 48;
+      const pad = 12;
+      setMiniPos((prev) =>
+        prev
+          ? {
+              left: Math.min(Math.max(pad, prev.left), Math.max(pad, window.innerWidth - w - pad)),
+              top: Math.min(Math.max(pad, prev.top), Math.max(pad, window.innerHeight - h - pad))
+            }
+          : null
+      );
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [session.status, miniPos]);
+
+  const handleMiniMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const targetEl = e.target as HTMLElement | null;
+    if (targetEl?.closest('button')) return;
+    const el = miniPillRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const offsetX = e.clientX - rect.left;
+    const offsetY = e.clientY - rect.top;
+    const pillW = rect.width;
+    const pillH = rect.height;
+    const pad = 12;
+    didDragRef.current = false;
+
+    const onMouseMove = (ev: MouseEvent) => {
+      const dist = Math.hypot(ev.clientX - startX, ev.clientY - startY);
+      if (dist > 4) {
+        didDragRef.current = true;
+        setIsDraggingMini(true);
+      }
+      if (!didDragRef.current) return;
+      const nextLeft = Math.min(
+        Math.max(pad, ev.clientX - offsetX),
+        Math.max(pad, window.innerWidth - pillW - pad)
+      );
+      const nextTop = Math.min(
+        Math.max(pad, ev.clientY - offsetY),
+        Math.max(pad, window.innerHeight - pillH - pad)
+      );
+      setMiniPos({ left: nextLeft, top: nextTop });
+    };
+
+    const onMouseUp = () => {
+      setIsDraggingMini(false);
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+  };
 
   useEffect(() => {
     timeUpFiredRef.current = session.notifiedTimeUp;
@@ -165,7 +245,7 @@ export const FocusModeView: React.FC<FocusModeViewProps> = ({
         if (session.running || elapsedSeconds > 0) {
           onMinimize();
         } else {
-          onClose();
+          onClose(elapsedSeconds);
         }
       } else if (e.key.toLowerCase() === 'm' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
@@ -187,7 +267,22 @@ export const FocusModeView: React.FC<FocusModeViewProps> = ({
   const { target } = session;
   const isFreeFocus = target.kind === 'free';
   const swatch = (PALETTES[target.palette] ?? PALETTES.sage).swatch;
-  const displayClock = formatFocusClock(elapsedSeconds);
+  const isCountdown = session.mode === 'countdown';
+  const hasStarted = session.running || elapsedSeconds > 0;
+  const activeSeconds = isCountdown ? remainingSeconds : elapsedSeconds;
+  const displayClock = formatFocusClock(activeSeconds);
+  const fullClock = formatFocusClockFull(activeSeconds);
+
+  useEffect(() => {
+    if (hasStarted || !isCountdown) {
+      setEditingDuration(false);
+    }
+  }, [hasStarted, isCountdown]);
+
+  // Corner Tag (OS floating window) or Hidden (silent background): render nothing in main window
+  if (session.status === 'corner' || session.status === 'hidden') {
+    return null;
+  }
 
   const renderSymbol = (sizeClass = 'w-3.5 h-3.5') => {
     if (target.kind === 'tracker' || target.task?.trackerId) {
@@ -215,19 +310,41 @@ export const FocusModeView: React.FC<FocusModeViewProps> = ({
     );
   };
 
-  // Minimized floating pill (bottom-right, calm and unobtrusive)
+  // Minimized floating pill (default: bottom-left right next to sidebar, smoothly draggable)
   if (session.status === 'mini') {
+    const defaultLeft = Math.min(272, Math.max(12, window.innerWidth - 280));
     return createPortal(
       <div
-        className="fixed bottom-5 right-5 z-[115] surface-card rounded-2xl px-3.5 py-2.5 shadow-2xl flex items-center gap-3 max-w-[340px] animate-toast-in"
+        ref={miniPillRef}
+        onMouseDown={handleMiniMouseDown}
+        className={`fixed z-[115] surface-card rounded-2xl px-3 py-2.5 shadow-2xl flex items-center gap-2.5 max-w-[360px] select-none ${
+          isDraggingMini
+            ? 'cursor-grabbing'
+            : 'cursor-grab animate-toast-in'
+        }`}
         style={{
+          ...(miniPos
+            ? { left: miniPos.left, top: miniPos.top }
+            : { left: defaultLeft, bottom: 20 }),
           border: `var(--border-w) solid ${swatch}66`,
-          boxShadow: '0 10px 28px rgba(0, 0, 0, 0.28)'
+          boxShadow: '0 10px 28px rgba(0, 0, 0, 0.28)',
+          transition: isDraggingMini ? 'none' : undefined
         }}
       >
+        <GripVertical
+          className="w-3.5 h-3.5 shrink-0 opacity-45"
+          style={{ color: 'var(--text-muted)' }}
+        />
+
         <div
           className="flex items-center gap-2 min-w-0 cursor-pointer"
-          onClick={onExpand}
+          onClick={() => {
+            if (didDragRef.current) {
+              didDragRef.current = false;
+              return;
+            }
+            onExpand();
+          }}
           title={t('focus.expand')}
         >
           <span
@@ -275,6 +392,24 @@ export const FocusModeView: React.FC<FocusModeViewProps> = ({
           )}
           <button
             type="button"
+            onClick={onCornerTag}
+            className="ui-press p-1.5 rounded-lg hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-secondary)' }}
+            title={t('focus.cornerTag')}
+          >
+            <PictureInPicture2 className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={onHideBackground}
+            className="ui-press p-1.5 rounded-lg hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-secondary)' }}
+            title={t('focus.hideBackground')}
+          >
+            <EyeOff className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
             onClick={onExpand}
             className="ui-press p-1.5 rounded-lg hover:bg-[var(--bg-hover)]"
             style={{ color: 'var(--text-secondary)' }}
@@ -284,7 +419,7 @@ export const FocusModeView: React.FC<FocusModeViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => onClose(elapsedSeconds)}
             className="ui-press p-1.5 rounded-lg hover:bg-[var(--bg-hover)]"
             style={{ color: 'var(--text-muted)' }}
             title={t('focus.exit')}
@@ -308,6 +443,15 @@ export const FocusModeView: React.FC<FocusModeViewProps> = ({
         <div className="flex items-center gap-2">
           <button
             type="button"
+            onClick={onCornerTag}
+            className="ui-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl ui-label font-semibold accent-soft-badge"
+            title={t('focus.cornerTag')}
+          >
+            <PictureInPicture2 className="w-3.5 h-3.5" />
+            <span>{t('focus.cornerTag')}</span>
+          </button>
+          <button
+            type="button"
             onClick={onMinimize}
             className="ui-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl ui-label font-medium elevated-box hover:bg-[var(--bg-hover)]"
             style={{ color: 'var(--text-secondary)' }}
@@ -317,7 +461,17 @@ export const FocusModeView: React.FC<FocusModeViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={onClose}
+            onClick={onHideBackground}
+            className="ui-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl ui-label font-medium elevated-box hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-secondary)' }}
+            title={t('focus.hideBackground')}
+          >
+            <EyeOff className="w-3.5 h-3.5" />
+            <span>{t('focus.hideBackground')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onClose(elapsedSeconds)}
             className="ui-press p-2 rounded-xl elevated-box hover:bg-[var(--bg-hover)]"
             style={{ color: 'var(--text-muted)' }}
             title={t('focus.exit')}
@@ -367,30 +521,141 @@ export const FocusModeView: React.FC<FocusModeViewProps> = ({
           </div>
         )}
 
-        {/* Pure minimalist elapsed clock */}
-        <div className="flex flex-col items-center justify-center gap-2">
-          <span
-            className={`font-display font-bold tabular-num tracking-tight leading-none ${
-              displayClock.length > 5 ? 'text-7xl sm:text-8xl' : 'text-7xl sm:text-8xl'
-            }`}
-            style={{ color: 'var(--text-primary)' }}
+        {/* Mode toggle (Stopwatch vs Countdown) + presets — ONLY visible before Start / after Reset */}
+        {!hasStarted && (
+          <div
+            className="flex flex-col items-center gap-2.5 transition-opacity duration-500"
+            style={{ opacity: zenDimmed ? 0.12 : 1 }}
           >
-            {displayClock}
-          </span>
-          <span
-            className="ui-meta uppercase tracking-widest font-semibold transition-opacity duration-500"
-            style={{
-              color: 'var(--text-muted)',
-              opacity: zenDimmed ? 0.18 : 0.75
-            }}
-          >
-            {session.running
-              ? t('focus.focusing')
-              : elapsedSeconds > 0
-              ? t('focus.paused')
-              : t('focus.ready')}
-          </span>
-        </div>
+            <div className="inline-flex items-center p-1 rounded-xl elevated-box gap-1">
+              <button
+                type="button"
+                onClick={() => onChangeMode('stopwatch')}
+                className={`px-3 py-1 rounded-lg ui-micro font-semibold transition-colors ${
+                  !isCountdown
+                    ? 'accent-btn'
+                    : 'hover:bg-[var(--bg-hover)]'
+                }`}
+                style={!isCountdown ? undefined : { color: 'var(--text-secondary)' }}
+              >
+                {t('focus.stopwatch')}
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeMode('countdown')}
+                className={`px-3 py-1 rounded-lg ui-micro font-semibold transition-colors ${
+                  isCountdown
+                    ? 'accent-btn'
+                    : 'hover:bg-[var(--bg-hover)]'
+                }`}
+                style={isCountdown ? undefined : { color: 'var(--text-secondary)' }}
+              >
+                {t('focus.countdown')}
+              </button>
+            </div>
+
+            {isCountdown && (
+              <div className="flex items-center gap-1.5 flex-wrap justify-center">
+                {[15, 25, 45, 60].map((mins) => {
+                  const active = session.targetSeconds === mins * 60;
+                  return (
+                    <button
+                      key={mins}
+                      type="button"
+                      onClick={() => onChangeTargetSeconds(mins * 60)}
+                      className={`px-2.5 py-1 rounded-lg ui-micro font-semibold tabular-num transition-colors ${
+                        active
+                          ? 'accent-soft-badge'
+                          : 'elevated-box hover:bg-[var(--bg-hover)]'
+                      }`}
+                      style={
+                        active ? undefined : { color: 'var(--text-secondary)' }
+                      }
+                    >
+                      {t('focus.presetMinutes', { minutes: mins })}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => setEditingDuration((v) => !v)}
+                  className={`ui-press inline-flex items-center gap-1 px-2.5 py-1 rounded-lg ui-micro font-semibold transition-colors ${
+                    editingDuration
+                      ? 'accent-soft-badge'
+                      : 'elevated-box hover:bg-[var(--bg-hover)]'
+                  }`}
+                  style={
+                    editingDuration
+                      ? undefined
+                      : { color: 'var(--text-secondary)' }
+                  }
+                  title={t('focus.editDuration')}
+                >
+                  <SlidersHorizontal className="w-3 h-3" />
+                  <span>{t('focus.editDuration')}</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Pure minimalist HH:MM:SS clock (or H:M:S wheel/input editor when editing before start) */}
+        {!hasStarted && isCountdown && editingDuration ? (
+          <div className="surface-card rounded-2xl px-6 py-4">
+            <FocusDurationPicker
+              totalSeconds={session.targetSeconds}
+              onChangeSeconds={onChangeTargetSeconds}
+              showPresets={false}
+            />
+          </div>
+        ) : (
+          <div className="flex flex-col items-center justify-center gap-2">
+            <span
+              onClick={() => {
+                if (!hasStarted && isCountdown) {
+                  setEditingDuration(true);
+                }
+              }}
+              className={`font-display font-bold tabular-num tracking-tight leading-none text-6xl sm:text-8xl ${
+                !hasStarted && isCountdown
+                  ? 'cursor-pointer hover:opacity-80 transition-opacity'
+                  : ''
+              }`}
+              style={{ color: 'var(--text-primary)' }}
+              title={
+                !hasStarted && isCountdown
+                  ? t('focus.editDuration')
+                  : undefined
+              }
+            >
+              {fullClock}
+            </span>
+            <span
+              className="ui-meta uppercase tracking-widest font-semibold transition-opacity duration-500"
+              style={{
+                color: 'var(--text-muted)',
+                opacity: zenDimmed ? 0.18 : 0.75
+              }}
+            >
+              {session.notifiedTimeUp
+                ? t('focus.timeUp')
+                : session.running
+                ? t('focus.focusing')
+                : elapsedSeconds > 0
+                ? t('focus.paused')
+                : t('focus.ready')}
+            </span>
+            {isCountdown && session.notifiedTimeUp && (
+              <button
+                type="button"
+                onClick={onAdd5Minutes}
+                className="mt-1 px-3 py-1 rounded-lg ui-micro font-semibold accent-btn"
+              >
+                {t('focus.add5m')}
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Minimal 3-button controls */}
         <div
@@ -399,7 +664,7 @@ export const FocusModeView: React.FC<FocusModeViewProps> = ({
         >
           <button
             type="button"
-            onClick={onReset}
+            onClick={() => onReset(elapsedSeconds)}
             disabled={elapsedSeconds === 0 && !session.running}
             className="ui-press w-11 h-11 rounded-2xl elevated-box flex items-center justify-center hover:bg-[var(--bg-hover)] disabled:opacity-30"
             style={{ color: 'var(--text-secondary)' }}
@@ -411,8 +676,9 @@ export const FocusModeView: React.FC<FocusModeViewProps> = ({
 
           <button
             type="button"
+            disabled={isCountdown && session.targetSeconds <= 0 && !session.running}
             onClick={onToggleRun}
-            className="ui-press h-12 px-7 rounded-2xl font-display font-bold text-sm text-white flex items-center gap-2 transition-transform hover:brightness-105"
+            className="ui-press h-12 px-7 rounded-2xl font-display font-bold text-sm text-white flex items-center gap-2 transition-transform hover:brightness-105 disabled:opacity-40"
             style={{
               backgroundColor: swatch
             }}

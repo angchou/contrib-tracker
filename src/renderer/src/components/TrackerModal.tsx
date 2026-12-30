@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   AlertCircle,
   CalendarRange,
+  LayoutTemplate,
   Plus,
   Trash2,
   X
@@ -27,9 +28,11 @@ import { PagedColorPicker } from './ui/PagedColorPicker';
 
 interface TrackerModalProps {
   tracker?: Tracker;
+  initialTemplate?: Omit<Tracker, 'id' | 'createdAt'>;
   earliestEntryDate?: string | null;
   weekStart: WeekStart;
   isDark: boolean;
+  onOpenTemplates?: () => void;
   onClose: () => void;
   onSave: (
     payload: Omit<Tracker, 'id' | 'createdAt'>,
@@ -94,46 +97,43 @@ const InfoTooltip: React.FC<{ text: string }> = ({ text }) => {
 
 export const TrackerModal: React.FC<TrackerModalProps> = ({
   tracker,
+  initialTemplate,
   earliestEntryDate,
   weekStart,
   isDark,
+  onOpenTemplates,
   onClose,
   onSave
 }) => {
   const { t } = useTranslation();
+  const seed = tracker ?? initialTemplate;
   const [step, setStep] = useState<number>(0);
   const [stepDir, setStepDir] = useState<'left' | 'right'>('right');
-  const [name, setName] = useState(tracker?.name ?? '');
-  const [description, setDescription] = useState(tracker?.description ?? '');
-  const [unit, setUnit] = useState(tracker?.unit ?? '');
-  const [mode, setMode] = useState<TrackerMode>(tracker?.mode ?? 'boolean');
+  const [name, setName] = useState(seed?.name ?? '');
+  const [description, setDescription] = useState(seed?.description ?? '');
+  const [unit, setUnit] = useState(seed?.unit ?? '');
+  const [mode, setMode] = useState<TrackerMode>(seed?.mode ?? 'boolean');
   const [activeDays, setActiveDays] = useState<number[]>(
-    tracker?.activeDays?.length ? tracker.activeDays : [...ALL_WEEKDAYS]
+    seed?.activeDays?.length ? seed.activeDays : [...ALL_WEEKDAYS]
   );
   const [activeSegments, setActiveSegments] = useState<TrackerSegment[]>(() =>
     tracker
       ? getTrackerActiveSegments(tracker).map((s) => ({ ...s }))
-      : [{ from: getLocalTodayString(), to: null }]
+      : initialTemplate?.activeSegments?.length
+        ? initialTemplate.activeSegments.map((s) => ({ ...s }))
+        : [{ from: getLocalTodayString(), to: null }]
   );
   const [periodsModalOpen, setPeriodsModalOpen] = useState(false);
   const [stepError, setStepError] = useState<string | null>(null);
-  const [palette, setPalette] = useState<PaletteId>(tracker?.palette ?? 'sage');
+  const [palette, setPalette] = useState<PaletteId>(seed?.palette ?? 'sage');
   const [thresholds, setThresholds] = useState<Thresholds>(
-    tracker?.thresholds ?? { l1: 1, l2: 3, l3: 5, l4: 8 }
+    seed?.thresholds ?? { l1: 1, l2: 3, l3: 5, l4: 8 }
   );
   const [weeklyTargetStr, setWeeklyTargetStr] = useState<string>(
-    tracker
-      ? tracker.weeklyTarget !== null
-        ? String(tracker.weeklyTarget)
-        : ''
-      : ''
+    seed && seed.weeklyTarget !== null ? String(seed.weeklyTarget) : ''
   );
   const [monthlyTargetStr, setMonthlyTargetStr] = useState<string>(
-    tracker
-      ? tracker.monthlyTarget !== null
-        ? String(tracker.monthlyTarget)
-        : ''
-      : ''
+    seed && seed.monthlyTarget !== null ? String(seed.monthlyTarget) : ''
   );
 
   const dayOrder =
@@ -289,12 +289,24 @@ export const TrackerModal: React.FC<TrackerModalProps> = ({
           <h2 className="font-display font-bold text-lg">
             {tracker ? t('tracker.editTitle') : t('tracker.newTitle')}
           </h2>
-          <button
-            onClick={onClose}
-            className="p-1.5 rounded-lg hover:bg-[var(--bg-elevated)]"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2">
+            {!tracker && onOpenTemplates && (
+              <button
+                type="button"
+                onClick={onOpenTemplates}
+                className="ui-press inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold accent-soft-badge"
+              >
+                <LayoutTemplate className="w-3.5 h-3.5" />
+                <span>{t('templates.button')}</span>
+              </button>
+            )}
+            <button
+              onClick={onClose}
+              className="p-1.5 rounded-lg hover:bg-[var(--bg-elevated)]"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Stepper (3 compact steps: Basics, Schedule, Mode & Color) */}

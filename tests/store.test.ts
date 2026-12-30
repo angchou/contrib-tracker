@@ -623,4 +623,85 @@ describe('LocalJsonStore', () => {
     expect(restored.endTime).toBe('11:30');
     expect(restored.previousStartTime).toBeUndefined();
   });
+
+  it('persists, deletes, and merges focusSessions across reloads', () => {
+    const userDir = makeTempDir();
+    const store = new LocalJsonStore({ userDataDir: userDir });
+
+    const afterCreate = store.createFocusSession({
+      date: '2026-12-30',
+      startedAt: '2026-12-30T09:00:00.000Z',
+      endedAt: '2026-12-30T09:25:00.000Z',
+      durationSeconds: 1500,
+      kind: 'free',
+      title: '',
+      palette: 'sage'
+    });
+    expect(afterCreate.focusSessions).toHaveLength(1);
+    const createdId = afterCreate.focusSessions[0].id;
+
+    // Reload from disk and verify persistence
+    const reloaded = new LocalJsonStore({ userDataDir: userDir });
+    expect(reloaded.getData().focusSessions).toHaveLength(1);
+    expect(reloaded.getData().focusSessions[0].durationSeconds).toBe(1500);
+
+    // Delete session and verify removal
+    const afterDelete = reloaded.deleteFocusSession(createdId);
+    expect(afterDelete.focusSessions).toHaveLength(0);
+  });
+
+  it('seeds 4 starter template packs, persists custom packs and deletions across reloads', () => {
+    const userDir = makeTempDir();
+    const store = new LocalJsonStore({ userDataDir: userDir });
+
+    // Fresh store starts with 4 starter packs
+    const initialPacks = store.getData().templatePacks;
+    expect(initialPacks).toHaveLength(4);
+
+    // Delete all 4 starter packs -> persists empty array across reload (never silently re-seeded)
+    for (const pack of initialPacks) {
+      store.deleteTemplatePack(pack.id);
+    }
+    expect(store.getData().templatePacks).toHaveLength(0);
+
+    const reloadedEmpty = new LocalJsonStore({ userDataDir: userDir });
+    expect(reloadedEmpty.getData().templatePacks).toHaveLength(0);
+
+    // Create a custom/imported pack and verify persistence
+    const afterCreate = reloadedEmpty.createTemplatePack({
+      name: 'IELTS Sprint',
+      author: 'Ciigan',
+      accent: 'cobalt',
+      items: [
+        {
+          name: 'Listening Practice',
+          mode: 'count',
+          activeDays: [1, 2, 3, 4, 5],
+          unit: 'mins',
+          palette: 'cobalt',
+          thresholds: { l1: 15, l2: 30, l3: 45, l4: 60 },
+          weeklyTarget: 180,
+          monthlyTarget: 720
+        }
+      ]
+    });
+    expect(afterCreate.templatePacks).toHaveLength(1);
+    expect(afterCreate.templatePacks[0].name).toBe('IELTS Sprint');
+    expect(afterCreate.templatePacks[0].author).toBe('Ciigan');
+
+    // Restore starter packs -> brings back 4 starters without removing or duplicating custom pack
+    const afterRestore = reloadedEmpty.restoreStarterTemplatePacks();
+    expect(afterRestore.templatePacks).toHaveLength(5);
+    expect(afterRestore.templatePacks.some((p) => p.name === 'IELTS Sprint')).toBe(true);
+
+    // Legacy data.json without templatePacks migrates cleanly to 4 starter packs
+    const legacyDir = makeTempDir();
+    const legacyStore = new LocalJsonStore({ userDataDir: legacyDir });
+    const rawJson = JSON.parse(fs.readFileSync(legacyStore.getDataFilePath(), 'utf-8'));
+    delete rawJson.templatePacks;
+    fs.writeFileSync(legacyStore.getDataFilePath(), JSON.stringify(rawJson, null, 2), 'utf-8');
+
+    const migrated = new LocalJsonStore({ userDataDir: legacyDir });
+    expect(migrated.getData().templatePacks).toHaveLength(4);
+  });
 });

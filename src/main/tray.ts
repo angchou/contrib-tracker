@@ -9,17 +9,34 @@ export class TrayManager {
   private store: LocalJsonStore;
   private onShowWindow: () => void;
   private onDataUpdated: () => void;
+  private getFocusStatus?: () => {
+    running: boolean;
+    overlayVisible: boolean;
+    title: string;
+  } | null;
+  private onToggleFocusOverlay?: () => void;
+  private onOpenFocusFull?: () => void;
   private onQuit: () => void;
 
   constructor(opts: {
     store: LocalJsonStore;
     onShowWindow: () => void;
     onDataUpdated: () => void;
+    getFocusStatus?: () => {
+      running: boolean;
+      overlayVisible: boolean;
+      title: string;
+    } | null;
+    onToggleFocusOverlay?: () => void;
+    onOpenFocusFull?: () => void;
     onQuit: () => void;
   }) {
     this.store = opts.store;
     this.onShowWindow = opts.onShowWindow;
     this.onDataUpdated = opts.onDataUpdated;
+    this.getFocusStatus = opts.getFocusStatus;
+    this.onToggleFocusOverlay = opts.onToggleFocusOverlay;
+    this.onOpenFocusFull = opts.onOpenFocusFull;
     this.onQuit = opts.onQuit;
   }
 
@@ -79,11 +96,39 @@ export class TrayManager {
       }
     );
 
+    const focusStatus = this.getFocusStatus?.() ?? null;
+    const focusMenuItems: Electron.MenuItemConstructorOptions[] = focusStatus
+      ? [
+          { type: 'separator' },
+          {
+            label: isVi
+              ? `Focus (${focusStatus.running ? 'Đang chạy' : 'Tạm dừng'})${focusStatus.title ? `: ${focusStatus.title}` : ''}`
+              : `Focus (${focusStatus.running ? 'Running' : 'Paused'})${focusStatus.title ? `: ${focusStatus.title}` : ''}`,
+            enabled: false
+          },
+          {
+            label: focusStatus.overlayVisible
+              ? isVi
+                ? 'Ẩn tag góc màn hình (chạy ngầm)'
+                : 'Hide Corner Tag (run in background)'
+              : isVi
+                ? 'Hiện tag góc màn hình'
+                : 'Show Corner Tag',
+            click: () => this.onToggleFocusOverlay?.()
+          },
+          {
+            label: isVi ? 'Mở màn hình Focus' : 'Open Focus Screen',
+            click: () => this.onOpenFocusFull?.()
+          }
+        ]
+      : [];
+
     const template: Electron.MenuItemConstructorOptions[] = [
       {
         label: isVi ? 'Mở ContribTracker' : 'Open ContribTracker',
         click: () => this.onShowWindow()
       },
+      ...focusMenuItems,
       { type: 'separator' },
       {
         label: isVi

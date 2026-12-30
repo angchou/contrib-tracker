@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   CalendarOff,
@@ -71,6 +71,58 @@ interface PopoverState {
   };
 }
 
+interface QuickViewLayout {
+  style: React.CSSProperties;
+  constrained: boolean;
+}
+
+function computeQuickViewPosition(
+  anchorRect: PopoverState['anchorRect'],
+  viewport: { width: number; height: number },
+  measuredHeight: number
+): QuickViewLayout {
+  const width = 320;
+  const gap = 8;
+  const pad = 12;
+  const left = Math.min(
+    Math.max(pad, anchorRect.left + anchorRect.width / 2 - width / 2),
+    Math.max(pad, viewport.width - width - pad)
+  );
+  const spaceBelow = viewport.height - anchorRect.bottom - gap - pad;
+  const spaceAbove = anchorRect.top - gap - pad;
+
+  if (measuredHeight <= spaceBelow) {
+    return {
+      style: { width, left, top: anchorRect.bottom + gap },
+      constrained: false
+    };
+  }
+
+  if (spaceAbove > spaceBelow) {
+    const constrained = measuredHeight > spaceAbove;
+    const maxHeight = constrained ? Math.max(120, spaceAbove) : undefined;
+    return {
+      style: {
+        width,
+        left,
+        bottom: viewport.height - anchorRect.top + gap,
+        ...(maxHeight ? { maxHeight } : {})
+      },
+      constrained
+    };
+  }
+
+  return {
+    style: {
+      width,
+      left,
+      top: anchorRect.bottom + gap,
+      maxHeight: Math.max(120, spaceBelow)
+    },
+    constrained: true
+  };
+}
+
 export const OverallCalendarView: React.FC<OverallCalendarViewProps> = ({
   data,
   onOpenDayDrawer,
@@ -109,6 +161,9 @@ export const OverallCalendarView: React.FC<OverallCalendarViewProps> = ({
   } | null>(null);
   const [popover, setPopover] = useState<PopoverState | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
+  const popoverListRef = useRef<HTMLDivElement | null>(null);
+  const popoverAnchorElRef = useRef<HTMLButtonElement | null>(null);
+  const [popoverLayout, setPopoverLayout] = useState<QuickViewLayout | null>(null);
   const [waveState, setWaveState] = useState<{ date: string; seq: number } | null>(null);
   const waveTimerRef = useRef<number | null>(null);
 
@@ -370,9 +425,11 @@ export const OverallCalendarView: React.FC<OverallCalendarViewProps> = ({
 
     if (dueCount > 0 && dueCount <= maxInlineTasks) {
       if (popover?.date === date) {
+        popoverAnchorElRef.current = null;
         setPopover(null);
         return;
       }
+      popoverAnchorElRef.current = e.currentTarget;
       const rect = e.currentTarget.getBoundingClientRect();
       setPopover({
         date,
@@ -385,6 +442,7 @@ export const OverallCalendarView: React.FC<OverallCalendarViewProps> = ({
         }
       });
     } else {
+      popoverAnchorElRef.current = null;
       setPopover(null);
       onOpenDayDrawer(date);
     }
@@ -409,24 +467,73 @@ export const OverallCalendarView: React.FC<OverallCalendarViewProps> = ({
     );
   }, [popover, visibleTrackers, popoverDayTasks]);
 
-  const popoverStyle = useMemo<React.CSSProperties | null>(() => {
+  const fallbackPopoverLayout = useMemo<QuickViewLayout | null>(() => {
     if (!popover) return null;
-    const width = 320;
-    const totalRows = popoverTasks.length + popoverDayTasks.length;
-    const estHeight = 128 + totalRows * 56;
-    const pad = 12;
-    const left = Math.min(
-      Math.max(pad, popover.anchorRect.left + popover.anchorRect.width / 2 - width / 2),
-      window.innerWidth - width - pad
+    const estHeight = 76 + popoverDayTasks.length * 56 + popoverTasks.length * 46;
+    return computeQuickViewPosition(
+      popover.anchorRect,
+      { width: window.innerWidth, height: window.innerHeight },
+      estHeight
     );
-    const spaceBelow = window.innerHeight - popover.anchorRect.bottom;
-    const openAbove =
-      spaceBelow < estHeight + 16 && popover.anchorRect.top > estHeight + 16;
-    const top = openAbove
-      ? Math.max(pad, popover.anchorRect.top - estHeight - 8)
-      : Math.min(window.innerHeight - estHeight - pad, popover.anchorRect.bottom + 8);
-    return { width, left, top };
   }, [popover, popoverTasks.length, popoverDayTasks.length]);
+
+  useLayoutEffect(() => {
+    if (!popover) {
+      setPopoverLayout(null);
+      return;
+    }
+
+    const updateLayout = () => {
+      const anchorEl = popoverAnchorElRef.current;
+      const liveRect = anchorEl ? anchorEl.getBoundingClientRect() : popover.anchorRect;
+
+      if (
+        anchorEl &&
+        (liveRect.bottom < 0 ||
+          liveRect.top > window.innerHeight ||
+          liveRect.right < 0 ||
+          liveRect.left > window.innerWidth)
+      ) {
+        setPopover(null);
+        return;
+      }
+
+      const popEl = popoverRef.current;
+      const listEl = popoverListRef.current;
+      let measuredHeight = 76 + popoverDayTasks.length * 56 + popoverTasks.length * 46;
+      if (popEl) {
+        if (listEl) {
+          const chromeHeight = Math.max(0, popEl.offsetHeight - listEl.clientHeight);
+          measuredHeight = chromeHeight + listEl.scrollHeight;
+        } else {
+          measuredHeight = popEl.offsetHeight;
+        }
+      }
+
+      const next = computeQuickViewPosition(
+        {
+          top: liveRect.top,
+          bottom: liveRect.bottom,
+          left: liveRect.left,
+          right: liveRect.right,
+          width: liveRect.width
+        },
+        { width: window.innerWidth, height: window.innerHeight },
+        measuredHeight
+      );
+      setPopoverLayout(next);
+    };
+
+    updateLayout();
+    window.addEventListener('scroll', updateLayout, true);
+    window.addEventListener('resize', updateLayout);
+    return () => {
+      window.removeEventListener('scroll', updateLayout, true);
+      window.removeEventListener('resize', updateLayout);
+    };
+  }, [popover, popoverTasks.length, popoverDayTasks.length]);
+
+  const activePopoverLayout = popoverLayout ?? fallbackPopoverLayout;
 
   return (
     <div className="space-y-5 max-w-6xl mx-auto">
@@ -439,7 +546,7 @@ export const OverallCalendarView: React.FC<OverallCalendarViewProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div data-tour="calendar-actions" className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => onAddDayTask(getTodayString())}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold accent-btn"
@@ -977,18 +1084,18 @@ export const OverallCalendarView: React.FC<OverallCalendarViewProps> = ({
 
       {/* Inline Adaptive Dropdown Popover */}
       {popover &&
-        popoverStyle &&
+        activePopoverLayout &&
         createPortal(
           <div
             ref={popoverRef}
-            className="fixed z-50 surface-card rounded-2xl p-3.5 space-y-2.5 shadow-xl animate-popover-in"
+            className="fixed z-50 surface-card rounded-2xl p-3.5 flex flex-col gap-2.5 shadow-xl animate-popover-in"
             style={{
-              ...popoverStyle,
+              ...activePopoverLayout.style,
               borderColor: 'var(--border-strong)'
             }}
           >
             <div
-              className="flex items-center justify-between pb-2 border-b"
+              className="flex items-center justify-between pb-2 border-b shrink-0"
               style={{ borderColor: 'var(--border-subtle)' }}
             >
               <span className="font-display font-bold text-sm tabular-num">
@@ -1032,7 +1139,12 @@ export const OverallCalendarView: React.FC<OverallCalendarViewProps> = ({
               </div>
             </div>
 
-            <div className="-mx-1 px-1 py-0.5">
+            <div
+              ref={popoverListRef}
+              className={`-mx-1 px-1 py-0.5 min-h-0 flex-1 ${
+                activePopoverLayout.constrained ? 'overflow-y-auto' : ''
+              }`}
+            >
               {(() => {
                 // Build unified list keyed by stable identity (`tr:<trackerId>` or `dt:<taskId>`)
                 // and lock order for the open popover session so morphing a Tracker Time

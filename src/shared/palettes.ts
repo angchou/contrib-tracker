@@ -346,3 +346,21 @@ export function getTaskCssVars(palette: PaletteId, isDark: boolean): Record<stri
     '--accent-glow': `${accent}2b`
   };
 }
+
+const GREEN_FAMILY_PALETTES = new Set<PaletteId>([
+  'sage',
+  'mint',
+  'teal',
+  'emerald',
+  'green',
+  'lime',
+  'cyan'
+]);
+
+/**
+ * Picks a high-contrast accent color for Focus Time visuals so it never blends
+ * into the user's primary theme accent (switches to warm amber on green/teal themes).
+ */
+export function getContrastFocusColor(accentPalette: PaletteId): string {
+  return GREEN_FAMILY_PALETTES.has(accentPalette) ? '#f59e0b' : '#10b981';
+}

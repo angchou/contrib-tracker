@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpDown,
+  Bot,
   CalendarClock,
   CalendarOff,
   Check,
@@ -620,23 +621,29 @@ export const AiChatWidget: React.FC<AiChatWidgetProps> = ({
 
   return (
     <>
-      {/* Floating Chat Bubble Button (shown when drawer is closed) */}
+      {/* Floating Right-Edge AI Tab (rounded left corners, anchored firmly to screen edge) */}
       {!open && (
-        <button
-          type="button"
-          onClick={onToggleOpen}
-          className="fixed bottom-5 right-5 z-40 w-12 h-12 rounded-full accent-btn shadow-xl flex items-center justify-center transition-transform hover:scale-105 active:scale-95"
-          title={(() => {
-            const combo = getEffectiveShortcut(
-              'ai.toggle',
-              data.settings.shortcuts as Partial<Record<ShortcutId, string>> | undefined
-            );
-            const label = combo ? formatShortcutString(combo, 'other') : '';
-            return label ? `${t('ai.title')} (${label})` : t('ai.title');
-          })()}
-        >
-          <Sparkles className="w-5 h-5" />
-        </button>
+        <div className="fixed top-1/2 right-0 -translate-y-1/2 z-40">
+          <button
+            type="button"
+            onClick={onToggleOpen}
+            className="group h-12 w-8 hover:w-12 rounded-l-2xl rounded-r-none text-white shadow-xl flex items-center justify-center transition-all duration-200 ease-out active:scale-95 hover:brightness-110"
+            style={{
+              backgroundColor: 'var(--accent)',
+              boxShadow: '-2px 4px 16px var(--accent-glow)'
+            }}
+            title={(() => {
+              const combo = getEffectiveShortcut(
+                'ai.toggle',
+                data.settings.shortcuts as Partial<Record<ShortcutId, string>> | undefined
+              );
+              const label = combo ? formatShortcutString(combo, 'other') : '';
+              return label ? `${t('ai.title')} (${label})` : t('ai.title');
+            })()}
+          >
+            <Bot className="w-5 h-5 transition-transform duration-200 ease-out group-hover:scale-105" />
+          </button>
+        </div>
       )}
 
       {/* Right-side Sliding AI Drawer */}

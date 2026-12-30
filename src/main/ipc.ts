@@ -11,10 +11,15 @@ import type {
   BreakPeriod,
   CustomHoliday,
   DayTask,
+  FocusOverlayAction,
+  FocusOverlaySnapshot,
+  FocusSessionRecord,
+  StoredTemplatePack,
   Tracker,
   UserProfile
 } from '../shared/types';
 import { applyAiActionsToStore } from './aiApply';
+import type { FocusOverlayManager } from './focusOverlay';
 import {
   generateAiPlan,
   getAiKeyStatus,
@@ -38,9 +43,10 @@ export function registerIpcHandlers(deps: {
   tray: TrayManager;
   updater: AppUpdater;
   reminder: ReminderManager;
+  focusOverlay: FocusOverlayManager;
   getWindow: () => BrowserWindow | null;
 }): void {
-  const { store, tray, updater, reminder, getWindow } = deps;
+  const { store, tray, updater, reminder, focusOverlay, getWindow } = deps;
   let lastAiSnapshot: AppData | null = null;
 
   const syncAfterMutation = () => {
@@ -183,6 +189,52 @@ export function registerIpcHandlers(deps: {
 
   ipcMain.handle('app:deleteCustomHoliday', (_e, holidayId: string) => {
     return store.deleteCustomHoliday(holidayId);
+  });
+
+  ipcMain.handle(
+    'app:createFocusSession',
+    (_e, input: Omit<FocusSessionRecord, 'id'>) => {
+      return store.createFocusSession(input);
+    }
+  );
+
+  ipcMain.handle('app:deleteFocusSession', (_e, sessionId: string) => {
+    return store.deleteFocusSession(sessionId);
+  });
+
+  ipcMain.handle(
+    'app:createTemplatePack',
+    (_e, input: Omit<StoredTemplatePack, 'id' | 'createdAt'>) => {
+      return store.createTemplatePack(input);
+    }
+  );
+
+  ipcMain.handle('app:deleteTemplatePack', (_e, packId: string) => {
+    return store.deleteTemplatePack(packId);
+  });
+
+  ipcMain.handle('app:restoreStarterTemplatePacks', () => {
+    return store.restoreStarterTemplatePacks();
+  });
+
+  ipcMain.handle('focus:syncOverlay', (_e, snapshot: FocusOverlaySnapshot) => {
+    focusOverlay.sync(snapshot);
+  });
+
+  ipcMain.handle('focus:showOverlay', (_e, minimizeMain?: boolean) => {
+    focusOverlay.show(Boolean(minimizeMain));
+  });
+
+  ipcMain.handle('focus:hideOverlay', () => {
+    focusOverlay.hide();
+  });
+
+  ipcMain.handle('focus:overlayAction', (_e, action: FocusOverlayAction) => {
+    focusOverlay.handleAction(action);
+  });
+
+  ipcMain.handle('focus:getOverlaySnapshot', () => {
+    return focusOverlay.getSnapshot();
   });
 
   ipcMain.handle('app:getAiKeyStatus', () => {

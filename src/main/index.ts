@@ -1,5 +1,6 @@
 import path from 'path';
 import { app, BrowserWindow, nativeImage } from 'electron';
+import { FocusOverlayManager } from './focusOverlay';
 import { registerIpcHandlers } from './ipc';
 import { ReminderManager } from './reminder';
 import { LocalJsonStore } from './store';
@@ -24,6 +25,7 @@ let store: LocalJsonStore;
 let tray: TrayManager;
 let reminder: ReminderManager;
 let updater: AppUpdater;
+let focusOverlay: FocusOverlayManager;
 
 function detectPortableDir(): string | null {
   if (process.env.PORTABLE_EXECUTABLE_DIR) {
@@ -137,10 +139,36 @@ app.whenReady().then(() => {
     store,
     onShowWindow: () => showMainWindow(),
     onDataUpdated: () => broadcastDataChanged(),
+    getFocusStatus: () => {
+      const snap = focusOverlay?.getSnapshot();
+      if (!snap || !snap.active) return null;
+      return {
+        running: snap.running,
+        overlayVisible: focusOverlay.isOverlayVisible(),
+        title: snap.title
+      };
+    },
+    onToggleFocusOverlay: () => {
+      if (!focusOverlay) return;
+      if (focusOverlay.isOverlayVisible()) {
+        focusOverlay.handleAction({ type: 'hide' });
+      } else {
+        focusOverlay.show(false);
+      }
+    },
+    onOpenFocusFull: () => {
+      focusOverlay?.handleAction({ type: 'expand' });
+    },
     onQuit: () => {
       isQuitting = true;
       app.quit();
     }
+  });
+
+  focusOverlay = new FocusOverlayManager({
+    getMainWindow: () => mainWindow,
+    onShowMainWindow: () => showMainWindow(),
+    onStateChanged: () => tray?.refreshMenu()
   });
 
   updater = new AppUpdater(() => mainWindow);
@@ -150,6 +178,7 @@ app.whenReady().then(() => {
     tray,
     updater,
     reminder,
+    focusOverlay,
     getWindow: () => mainWindow
   });
 
@@ -166,6 +195,7 @@ app.whenReady().then(() => {
 app.on('before-quit', () => {
   isQuitting = true;
   reminder?.stop();
+  focusOverlay?.destroy();
   tray?.destroy();
 });
 
