@@ -101,6 +101,8 @@ export default function App() {
     createCustomHoliday,
     deleteCustomHoliday,
     createFocusSession,
+    createCompletedWorkLog,
+    deleteCompletedWorkLog,
     createTemplatePack,
     deleteTemplatePack,
     restoreStarterTemplatePacks,
@@ -158,6 +160,7 @@ export default function App() {
         previousValue: number;
         previousNote?: string;
       };
+      workLogId?: string;
     }>
   >([]);
   const undoTimerRef = useRef<number | null>(null);
@@ -177,6 +180,7 @@ export default function App() {
       previousValue: number;
       previousNote?: string;
     };
+    workLogId?: string;
   }) => {
     setUndoDeletedTasks((prev) => [...prev, item]);
     if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
@@ -231,6 +235,10 @@ export default function App() {
           note: rev.previousNote
         });
       }
+    }
+
+    if (latestItem.workLogId) {
+      await deleteCompletedWorkLog(latestItem.workLogId);
     }
   };
 
@@ -890,10 +898,27 @@ export default function App() {
 
   const handleToggleDayTask = async (task: DayTask) => {
     playCompletionSound(data.settings.reminder.sound);
+
+    // Record completed work log so daily workload / anti-burnout still accounts for finished tasks
+    let workLogId: string | undefined;
+    try {
+      const afterLog = await createCompletedWorkLog({
+        date: task.date,
+        startTime: task.startTime,
+        endTime: task.endTime,
+        allDay: task.allDay,
+        trackerId: task.trackerId
+      });
+      const logs = afterLog?.completedWorkLogs ?? [];
+      workLogId = logs[logs.length - 1]?.id;
+    } catch {
+      // Never block task completion if work log IPC is unavailable
+    }
+
     // Standalone Day Tasks are permanently deleted when marked Done (with Undo toast)
     if (!task.trackerId) {
       await deleteDayTask(task.id);
-      pushDeletedTaskForUndo({ task });
+      pushDeletedTaskForUndo({ task, workLogId });
       return;
     }
 
@@ -929,7 +954,7 @@ export default function App() {
     }
 
     await deleteDayTask(task.id);
-    pushDeletedTaskForUndo({ task, revertedEntry });
+    pushDeletedTaskForUndo({ task, revertedEntry, workLogId });
   };
 
   const handleCycleZoom = () => {

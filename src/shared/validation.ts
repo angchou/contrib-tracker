@@ -17,6 +17,7 @@ import type {
   BreakPeriod,
   BreakSegment,
   BuiltinChimeId,
+  CompletedWorkLog,
   ContributionEntry,
   CustomHoliday,
   DayTask,
@@ -178,6 +179,7 @@ export function createDefaultAppData(lang: Language = 'en'): AppData {
     breaks: [],
     customHolidays: [],
     focusSessions: [],
+    completedWorkLogs: [],
     templatePacks: createStarterTemplatePacks(lang)
   };
 }
@@ -903,6 +905,43 @@ export function validateAndNormalizeAppData(raw: unknown): {
     templatePacks = createStarterTemplatePacks(lang);
   }
 
+  const completedWorkLogs: CompletedWorkLog[] = [];
+  if (Array.isArray(obj.completedWorkLogs)) {
+    const seenLogIds = new Set<string>();
+    for (const rawLog of obj.completedWorkLogs) {
+      if (!rawLog || typeof rawLog !== 'object') continue;
+      const wl = rawLog as Record<string, unknown>;
+      const id = typeof wl.id === 'string' && wl.id.trim() ? wl.id.trim() : '';
+      const date = typeof wl.date === 'string' && DATE_RE.test(wl.date) ? wl.date : '';
+      if (!id || !date || seenLogIds.has(id)) continue;
+      seenLogIds.add(id);
+      const startTime =
+        typeof wl.startTime === 'string' && TIME_RE.test(wl.startTime)
+          ? wl.startTime
+          : undefined;
+      const endTime =
+        typeof wl.endTime === 'string' && TIME_RE.test(wl.endTime)
+          ? wl.endTime
+          : undefined;
+      const allDay = wl.allDay === true || (!startTime && !endTime);
+      completedWorkLogs.push({
+        id,
+        date,
+        startTime: allDay ? undefined : startTime,
+        endTime: allDay ? undefined : endTime,
+        allDay,
+        trackerId:
+          typeof wl.trackerId === 'string' && wl.trackerId.trim()
+            ? wl.trackerId.trim()
+            : undefined,
+        completedAt:
+          typeof wl.completedAt === 'string' && wl.completedAt.trim()
+            ? wl.completedAt
+            : new Date().toISOString()
+      });
+    }
+  }
+
   return {
     valid: true,
     data: {
@@ -915,6 +954,7 @@ export function validateAndNormalizeAppData(raw: unknown): {
       breaks,
       customHolidays,
       focusSessions,
+      completedWorkLogs,
       templatePacks
     }
   };

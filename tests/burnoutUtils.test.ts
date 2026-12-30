@@ -137,4 +137,27 @@ describe('burnoutUtils', () => {
     expect(report.score).toBeLessThan(35);
     expect(report.reasons).toHaveLength(0);
   });
+
+  it('includes completedWorkLogs in daily merged hours without double-counting overlaps', () => {
+    const today = '2026-12-30';
+    const data = createDefaultAppData('en');
+    // 5h already finished & deleted from dayTasks -> stored in completedWorkLogs
+    data.completedWorkLogs = [
+      {
+        id: 'wlog-1',
+        date: today,
+        startTime: '08:00',
+        endTime: '13:00',
+        allDay: false,
+        completedAt: '2026-12-30T13:00:00.000Z'
+      }
+    ];
+    // 4h remaining (with 1h overlap from 12:00..13:00 -> merged total = 8h, NOT 9h)
+    data.dayTasks.push(
+      makeTask({ date: today, startTime: '12:00', endTime: '16:00' })
+    );
+
+    const report = analyzeBurnoutRisk(data, today, 8);
+    expect(report.todayMinutes).toBe(480); // 08:00..16:00 merged = 8h
+  });
 });

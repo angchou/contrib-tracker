@@ -7,6 +7,7 @@ import type {
   AppRuntimeInfo,
   AppSettings,
   BreakPeriod,
+  CompletedWorkLog,
   CustomHoliday,
   DayTask,
   FocusSessionRecord,
@@ -233,6 +234,31 @@ export function useAppData() {
     return next;
   }, []);
 
+  const createCompletedWorkLog = useCallback(
+    async (input: Omit<CompletedWorkLog, 'id' | 'completedAt'>) => {
+      if (!window.api.createCompletedWorkLog) return null;
+      try {
+        const next = await window.api.createCompletedWorkLog(input);
+        setData(next);
+        return next;
+      } catch {
+        return null;
+      }
+    },
+    []
+  );
+
+  const deleteCompletedWorkLog = useCallback(async (logId: string) => {
+    if (!window.api.deleteCompletedWorkLog) return null;
+    try {
+      const next = await window.api.deleteCompletedWorkLog(logId);
+      setData(next);
+      return next;
+    } catch {
+      return null;
+    }
+  }, []);
+
   const createTemplatePack = useCallback(
     async (input: Omit<StoredTemplatePack, 'id' | 'createdAt'>) => {
       const next = await window.api.createTemplatePack(input);
@@ -304,6 +330,8 @@ export function useAppData() {
     deleteCustomHoliday,
     createFocusSession,
     deleteFocusSession,
+    createCompletedWorkLog,
+    deleteCompletedWorkLog,
     createTemplatePack,
     deleteTemplatePack,
     restoreStarterTemplatePacks,

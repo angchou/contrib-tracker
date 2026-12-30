@@ -32,6 +32,10 @@ const api: ElectronApi = {
   deleteCustomHoliday: (holidayId) => ipcRenderer.invoke('app:deleteCustomHoliday', holidayId),
   createFocusSession: (input) => ipcRenderer.invoke('app:createFocusSession', input),
   deleteFocusSession: (sessionId) => ipcRenderer.invoke('app:deleteFocusSession', sessionId),
+  createCompletedWorkLog: (input) =>
+    ipcRenderer.invoke('app:createCompletedWorkLog', input),
+  deleteCompletedWorkLog: (logId) =>
+    ipcRenderer.invoke('app:deleteCompletedWorkLog', logId),
   createTemplatePack: (input) => ipcRenderer.invoke('app:createTemplatePack', input),
   deleteTemplatePack: (packId) => ipcRenderer.invoke('app:deleteTemplatePack', packId),
   restoreStarterTemplatePacks: () => ipcRenderer.invoke('app:restoreStarterTemplatePacks'),

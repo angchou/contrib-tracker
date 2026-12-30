@@ -446,6 +446,16 @@ export interface FocusSessionRecord {
   palette: PaletteId;
 }
 
+export interface CompletedWorkLog {
+  id: string;
+  date: string; // 'YYYY-MM-DD'
+  startTime?: string; // 'HH:mm'
+  endTime?: string; // 'HH:mm'
+  allDay: boolean;
+  trackerId?: string;
+  completedAt: string;
+}
+
 export type StarterTemplatePackId = 'student' | 'work' | 'wellness' | 'sprint';
 
 export interface StoredTemplateItem {
@@ -502,6 +512,7 @@ export interface AppData {
   breaks: BreakPeriod[];
   customHolidays: CustomHoliday[];
   focusSessions: FocusSessionRecord[];
+  completedWorkLogs?: CompletedWorkLog[];
   templatePacks: StoredTemplatePack[];
 }
 
@@ -618,6 +629,10 @@ export interface ElectronApi {
     input: Omit<FocusSessionRecord, 'id'>
   ) => Promise<AppData>;
   deleteFocusSession: (sessionId: string) => Promise<AppData>;
+  createCompletedWorkLog: (
+    input: Omit<CompletedWorkLog, 'id' | 'completedAt'>
+  ) => Promise<AppData>;
+  deleteCompletedWorkLog: (logId: string) => Promise<AppData>;
   createTemplatePack: (
     input: Omit<StoredTemplatePack, 'id' | 'createdAt'>
   ) => Promise<AppData>;

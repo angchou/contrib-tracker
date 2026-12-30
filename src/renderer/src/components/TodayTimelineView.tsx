@@ -803,7 +803,13 @@ export const TodayTimelineView: React.FC<TodayTimelineViewProps> = ({
               const dayLoad = showLoad
                 ? computeDayWorkload(
                     dateStr,
-                    dayTasksInWeek.filter((dt) => dt.date === dateStr)
+                    dayTasksInWeek.filter((dt) => dt.date === dateStr),
+                    [],
+                    false,
+                    isToday,
+                    (data.completedWorkLogs ?? []).filter(
+                      (wl) => wl.date === dateStr
+                    )
                   )
                 : null;
               const isOver = Boolean(dayLoad && dayLoad.mergedMinutes > dayCapMin * 1.15);

@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import {
+  addDays,
   computeTrackerDateBounds,
   getTodayString,
   isTrackerActiveOnDate,
@@ -19,6 +20,7 @@ import type {
   AppSettings,
   BreakPeriod,
   BreakSegment,
+  CompletedWorkLog,
   ContributionEntry,
   CustomHoliday,
   DayTask,
@@ -966,6 +968,44 @@ export class LocalJsonStore {
     return this.persist();
   }
 
+  public createCompletedWorkLog(
+    input: Omit<CompletedWorkLog, 'id' | 'completedAt'>
+  ): AppData {
+    if (!DATE_RE.test(input.date)) {
+      return this.getData();
+    }
+    const startTime =
+      input.startTime && TIME_RE.test(input.startTime)
+        ? input.startTime
+        : undefined;
+    const endTime =
+      input.endTime && TIME_RE.test(input.endTime) ? input.endTime : undefined;
+    const allDay = Boolean(input.allDay) || (!startTime && !endTime);
+    const cutoff = addDays(getTodayString(), -35);
+    const kept = (this.data.completedWorkLogs ?? []).filter(
+      (wl) => wl.date >= cutoff
+    );
+    const record: CompletedWorkLog = {
+      id: `wlog-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      date: input.date,
+      startTime: allDay ? undefined : startTime,
+      endTime: allDay ? undefined : endTime,
+      allDay,
+      trackerId: input.trackerId,
+      completedAt: new Date().toISOString()
+    };
+    this.data.completedWorkLogs = [...kept, record];
+    return this.persist();
+  }
+
+  public deleteCompletedWorkLog(logId: string): AppData {
+    const list = this.data.completedWorkLogs ?? [];
+    const next = list.filter((wl) => wl.id !== logId);
+    if (next.length === list.length) return this.getData();
+    this.data.completedWorkLogs = next;
+    return this.persist();
+  }
+
   public createTemplatePack(
     input: Omit<StoredTemplatePack, 'id' | 'createdAt'>
   ): AppData {
@@ -1132,6 +1172,16 @@ export class LocalJsonStore {
       }
     }
     this.data.focusSessions = Array.from(focusMap.values());
+
+    const logMap = new Map(
+      (this.data.completedWorkLogs ?? []).map((wl) => [wl.id, wl])
+    );
+    for (const wl of incoming.completedWorkLogs ?? []) {
+      if (!logMap.has(wl.id)) {
+        logMap.set(wl.id, wl);
+      }
+    }
+    this.data.completedWorkLogs = Array.from(logMap.values());
 
     const packMap = new Map(
       (this.data.templatePacks ?? []).map((p) => [p.id, p])

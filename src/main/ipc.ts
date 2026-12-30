@@ -9,6 +9,7 @@ import type {
   AppRuntimeInfo,
   AppSettings,
   BreakPeriod,
+  CompletedWorkLog,
   CustomHoliday,
   DayTask,
   FocusOverlayAction,
@@ -200,6 +201,17 @@ export function registerIpcHandlers(deps: {
 
   ipcMain.handle('app:deleteFocusSession', (_e, sessionId: string) => {
     return store.deleteFocusSession(sessionId);
+  });
+
+  ipcMain.handle(
+    'app:createCompletedWorkLog',
+    (_e, input: Omit<CompletedWorkLog, 'id' | 'completedAt'>) => {
+      return store.createCompletedWorkLog(input);
+    }
+  );
+
+  ipcMain.handle('app:deleteCompletedWorkLog', (_e, logId: string) => {
+    return store.deleteCompletedWorkLog(logId);
   });
 
   ipcMain.handle(

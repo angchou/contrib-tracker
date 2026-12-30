@@ -1,6 +1,11 @@
 import { addDays, indexDayTasksByDate } from './aggregations';
 import { isDateInBreak } from './holidays';
-import type { AppData, DayTask, FocusSessionRecord } from './types';
+import type {
+  AppData,
+  CompletedWorkLog,
+  DayTask,
+  FocusSessionRecord
+} from './types';
 
 export type BurnoutTier = 'balanced' | 'heavy' | 'overload';
 
@@ -133,22 +138,27 @@ export function computeDayWorkload(
   tasksOnDate: DayTask[],
   focusSessionsOnDate: FocusSessionRecord[] = [],
   isBreakDay = false,
-  isToday = false
+  isToday = false,
+  completedLogsOnDate: CompletedWorkLog[] = []
 ): DayWorkload {
   const rawIntervals: TimeInterval[] = [];
   let allDayCount = 0;
 
-  for (const task of tasksOnDate) {
-    if (task.allDay || !task.startTime) {
+  const collectBlock = (block: {
+    allDay: boolean;
+    startTime?: string;
+    endTime?: string;
+  }) => {
+    if (block.allDay || !block.startTime) {
       allDayCount += 1;
-      continue;
+      return;
     }
-    const start = parseHhmmToMinutes(task.startTime);
+    const start = parseHhmmToMinutes(block.startTime);
     if (start === null) {
       allDayCount += 1;
-      continue;
+      return;
     }
-    const parsedEnd = parseHhmmToMinutes(task.endTime);
+    const parsedEnd = parseHhmmToMinutes(block.endTime);
     // Support overnight tasks (e.g., 23:00 -> 00:30) or default 30m when endTime omitted
     const end =
       parsedEnd === null
@@ -157,6 +167,13 @@ export function computeDayWorkload(
           ? parsedEnd
           : parsedEnd + 1440;
     rawIntervals.push({ start, end });
+  };
+
+  for (const task of tasksOnDate) {
+    collectBlock(task);
+  }
+  for (const log of completedLogsOnDate) {
+    collectBlock(log);
   }
 
   const merged = mergeTimeIntervals(rawIntervals);
@@ -214,6 +231,12 @@ export function analyzeBurnoutRisk(
   const dailyLimitMinutes = dailyLimitHours * 60;
 
   const tasksByDate = indexDayTasksByDate(data.dayTasks ?? []);
+  const logsByDate = new Map<string, CompletedWorkLog[]>();
+  for (const wl of data.completedWorkLogs ?? []) {
+    const list = logsByDate.get(wl.date) ?? [];
+    list.push(wl);
+    logsByDate.set(wl.date, list);
+  }
   const focusByDate = new Map<string, FocusSessionRecord[]>();
   for (const fs of data.focusSessions ?? []) {
     const list = focusByDate.get(fs.date) ?? [];
@@ -234,7 +257,8 @@ export function analyzeBurnoutRisk(
         tasksByDate.get(d) ?? [],
         focusByDate.get(d) ?? [],
         isBreakOnDate(d),
-        i === 0
+        i === 0,
+        logsByDate.get(d) ?? []
       )
     );
   }

@@ -704,4 +704,25 @@ describe('LocalJsonStore', () => {
     const migrated = new LocalJsonStore({ userDataDir: legacyDir });
     expect(migrated.getData().templatePacks).toHaveLength(4);
   });
+
+  it('persists and deletes completedWorkLogs across reloads', () => {
+    const userDir = makeTempDir();
+    const store = new LocalJsonStore({ userDataDir: userDir });
+
+    const afterCreate = store.createCompletedWorkLog({
+      date: '2026-12-30',
+      startTime: '09:00',
+      endTime: '12:00',
+      allDay: false
+    });
+    expect(afterCreate.completedWorkLogs).toHaveLength(1);
+    const logId = afterCreate.completedWorkLogs![0].id;
+
+    const reloaded = new LocalJsonStore({ userDataDir: userDir });
+    expect(reloaded.getData().completedWorkLogs).toHaveLength(1);
+    expect(reloaded.getData().completedWorkLogs![0].startTime).toBe('09:00');
+
+    const afterDelete = reloaded.deleteCompletedWorkLog(logId);
+    expect(afterDelete.completedWorkLogs).toHaveLength(0);
+  });
 });
