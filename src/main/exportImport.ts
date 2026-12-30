@@ -23,7 +23,7 @@ export async function exportJsonDialog(
   const isVi = data.settings.language === 'vi';
   const res = await dialog.showSaveDialog(win ?? undefined!, {
     title: isVi ? 'Xuất dữ liệu sao lưu JSON' : 'Export JSON Backup',
-    defaultPath: `contrib-tracker-backup-${getTodayString()}.json`,
+    defaultPath: `steadygrid-backup-${getTodayString()}.json`,
     filters: [{ name: 'JSON', extensions: ['json'] }]
   });
   if (res.canceled || !res.filePath) {

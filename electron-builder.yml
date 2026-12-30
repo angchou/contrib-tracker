@@ -1,5 +1,5 @@
-appId: com.local.contribtracker
-productName: ContribTracker
+appId: com.local.steadygrid
+productName: SteadyGrid
 directories:
   output: dist
   buildResources: resources
@@ -33,7 +33,7 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: ContribTracker
+  shortcutName: SteadyGrid
 portable:
   artifactName: "${productName}-${version}-win-portable-${arch}.${ext}"
 linux:
@@ -41,11 +41,11 @@ linux:
   category: Utility
   desktop:
     entry:
-      Name: ContribTracker
+      Name: SteadyGrid
       GenericName: Habit & Schedule Tracker
-      Comment: Local desktop contribution tracker with heatmaps, weekly schedule & AI assistant
+      Comment: Local-first desktop contribution tracker with heatmaps, focus mode, anti-burnout workload & AI assistant
       Categories: Utility;Office;Calendar;
-      StartupWMClass: ContribTracker
+      StartupWMClass: SteadyGrid
       StartupNotify: "true"
   target:
     - target: AppImage

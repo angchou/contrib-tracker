@@ -1,12 +1,12 @@
 {
-  "name": "contrib-tracker",
-  "version": "1.4.1",
-  "description": "Local desktop contribution tracker with GitHub-style heatmaps, bilingual VI/EN, custom profile, system tray & daily reminders",
+  "name": "steadygrid",
+  "version": "1.5.0",
+  "description": "Local-first desktop habit, contribution, focus, and schedule tracker with heatmaps, anti-burnout workload analysis, and AI assistant",
   "main": "./out/main/index.js",
-  "homepage": "https://github.com/local/contrib-tracker",
+  "homepage": "https://github.com/angchou/contrib-tracker",
   "author": {
-    "name": "ContribTracker",
-    "email": "local@contribtracker.app"
+    "name": "SteadyGrid",
+    "email": "local@steadygrid.app"
   },
   "license": "MIT",
   "scripts": {

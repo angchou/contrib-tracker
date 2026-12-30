@@ -245,8 +245,8 @@ export class ReminderManager {
   ): boolean {
     if (!Notification.isSupported()) return false;
     const title = isVi
-      ? 'ContribTracker — Nhắc ghi đóng góp hôm nay'
-      : 'ContribTracker — Daily Contribution Reminder';
+      ? 'SteadyGrid — Nhắc ghi đóng góp hôm nay'
+      : 'SteadyGrid — Daily Contribution Reminder';
 
     const body = isVi
       ? incompleteCount > 0

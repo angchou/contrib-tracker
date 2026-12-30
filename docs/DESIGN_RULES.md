@@ -1,4 +1,4 @@
-# ContribTracker Design Rules
+# SteadyGrid Design Rules
 
 All typography, card/modal sizing, border widths, radii, and zoom density rules live in a single file:
 

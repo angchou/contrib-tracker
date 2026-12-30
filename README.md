@@ -1,4 +1,8 @@
-# ContribTracker
+<p align="left">
+  <img src="resources/icon.png" alt="SteadyGrid Icon" width="52" align="left" />
+</p>
+
+# SteadyGrid
 
 ![Latest Release](https://img.shields.io/github/v/release/angchou/contrib-tracker?style=flat-square&color=22c55e)
 ![Downloads](https://img.shields.io/github/downloads/angchou/contrib-tracker/total?style=flat-square&color=3b82f6)
@@ -6,9 +10,9 @@
 ![Tests](https://img.shields.io/badge/tests-83%20passing-10b981?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-a855f7?style=flat-square)
 
-Students and working professionals often split their habits, class/work schedules, focus timers, and rest planning across half a dozen disconnected apps — losing sight of consistency and burning out without noticing. **ContribTracker** brings them all into one fast, **100% local-first** desktop workspace: track daily progress with GitHub-style heatmaps, organize your week visually, stay in deep focus without distractions, and monitor your workload sustainably.
+Students and working professionals often split their habits, class/work schedules, focus timers, and rest planning across half a dozen disconnected apps — losing sight of consistency and burning out without noticing. **SteadyGrid** brings them all into one fast, **100% local-first** desktop workspace: track daily progress with GitHub-style heatmaps, organize your week visually, stay in deep focus without distractions, and monitor your workload sustainably.
 
-![ContribTracker](docs/screenshots/dashboard.png)
+![SteadyGrid Dashboard](docs/screenshots/dashboard.png)
 
 <table>
   <tr>
@@ -49,10 +53,10 @@ Go to **[Latest Release](https://github.com/angchou/contrib-tracker/releases/lat
 
 | Platform | File | Notes |
 | :--- | :--- | :--- |
-| **Windows (Installer)** | `ContribTracker-*-win-x64.exe` | Recommended — Start Menu & Desktop shortcut, **auto-update** |
-| **Windows (Portable)** | `ContribTracker-*-win-portable-x64.exe` | No install required, run directly |
-| **Linux (Ubuntu / Debian)** | `ContribTracker-*-linux-amd64.deb` | Install with `sudo apt install ./<file>` |
-| **Linux (Universal)** | `ContribTracker-*-linux-x86_64.AppImage` | Works on most distros, **auto-update** |
+| **Windows (Installer)** | `SteadyGrid-*-win-x64.exe` | Recommended — Start Menu & Desktop shortcut, **auto-update** |
+| **Windows (Portable)** | `SteadyGrid-*-win-portable-x64.exe` | No install required, run directly |
+| **Linux (Ubuntu / Debian)** | `SteadyGrid-*-linux-amd64.deb` | Install with `sudo apt install ./<file>` |
+| **Linux (Universal)** | `SteadyGrid-*-linux-x86_64.AppImage` | Works on most distros, **auto-update** |
 
 > **Tip:** To pick an older version, open **[All Versions](https://github.com/angchou/contrib-tracker/releases)** and expand **Assets** under the version you want.
 

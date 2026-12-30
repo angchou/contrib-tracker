@@ -1,10 +1,10 @@
 {
   "app": {
-    "name": "ContribTracker",
+    "name": "SteadyGrid",
     "loading": "Đang tải dữ liệu cục bộ..."
   },
   "onboarding": {
-    "welcomeTitle": "Chào mừng đến với ContribTracker",
+    "welcomeTitle": "Chào mừng đến với SteadyGrid",
     "welcomeSubtitle": "Theo dõi thói quen, sắp xếp lịch mỗi ngày và giữ chuỗi streak",
     "stepProfileTitle": "Thiết lập hồ sơ của bạn",
     "stepProfileSubtitle": "Cho app biết tên của bạn và chọn phong cách yêu thích.",

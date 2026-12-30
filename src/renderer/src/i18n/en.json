@@ -1,10 +1,10 @@
 {
   "app": {
-    "name": "ContribTracker",
+    "name": "SteadyGrid",
     "loading": "Loading local workspace..."
   },
   "onboarding": {
-    "welcomeTitle": "Welcome to ContribTracker",
+    "welcomeTitle": "Welcome to SteadyGrid",
     "welcomeSubtitle": "Track daily habits, schedule your days, and stay consistent",
     "stepProfileTitle": "Set up your profile",
     "stepProfileSubtitle": "Tell us what to call you and pick a style.",

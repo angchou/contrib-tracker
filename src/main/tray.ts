@@ -57,7 +57,7 @@ export class TrayManager {
     }
 
     this.tray = new Tray(icon.resize({ width: 18, height: 18 }));
-    this.tray.setToolTip('ContribTracker');
+    this.tray.setToolTip('SteadyGrid');
     this.tray.on('click', () => {
       this.onShowWindow();
     });
@@ -125,7 +125,7 @@ export class TrayManager {
 
     const template: Electron.MenuItemConstructorOptions[] = [
       {
-        label: isVi ? 'Mở ContribTracker' : 'Open ContribTracker',
+        label: isVi ? 'Mở SteadyGrid' : 'Open SteadyGrid',
         click: () => this.onShowWindow()
       },
       ...focusMenuItems,
@@ -145,7 +145,7 @@ export class TrayManager {
       },
       { type: 'separator' },
       {
-        label: isVi ? 'Thoát hoàn toàn' : 'Quit ContribTracker',
+        label: isVi ? 'Thoát hoàn toàn' : 'Quit SteadyGrid',
         click: () => this.onQuit()
       }
     ];
@@ -153,8 +153,8 @@ export class TrayManager {
     this.tray.setContextMenu(Menu.buildFromTemplate(template));
     this.tray.setToolTip(
       isVi
-        ? `ContribTracker — Hôm nay ${doneToday}/${activeTrackers.length}`
-        : `ContribTracker — Today ${doneToday}/${activeTrackers.length}`
+        ? `SteadyGrid — Hôm nay ${doneToday}/${activeTrackers.length}`
+        : `SteadyGrid — Today ${doneToday}/${activeTrackers.length}`
     );
   }
 

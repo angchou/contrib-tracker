@@ -94,7 +94,7 @@ function buildSystemPrompt(
   const ctx = buildRichAiContext(data, todayStr, context);
   const activeSkill = findAiSkill(context?.skillId);
 
-  return `You are the configuration & scheduling assistant for ContribTracker, a local habit & schedule desktop app.
+  return `You are the configuration & scheduling assistant for SteadyGrid, a local habit & schedule desktop app.
 Today is ${ctx.today} (${ctx.todayDayOfWeek}).
 Current language: ${ctx.settings.language}.
 User's current screen context:

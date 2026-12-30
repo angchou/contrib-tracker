@@ -7,11 +7,11 @@ import { LocalJsonStore } from './store';
 import { TrayManager } from './tray';
 import { AppUpdater } from './updater';
 
-app.setName('ContribTracker');
+app.setName('SteadyGrid');
 
 // Required on Windows 10/11 for native toast notifications
 if (process.platform === 'win32') {
-  app.setAppUserModelId('com.local.contribtracker');
+  app.setAppUserModelId('com.local.steadygrid');
 }
 
 const gotLock = app.requestSingleInstanceLock();
@@ -73,7 +73,7 @@ function createWindow(): void {
     show: false,
     autoHideMenuBar: true,
     icon: icon.isEmpty() ? undefined : icon,
-    title: 'ContribTracker',
+    title: 'SteadyGrid',
     backgroundColor: '#10151C',
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),

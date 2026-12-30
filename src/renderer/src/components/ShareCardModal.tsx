@@ -404,7 +404,7 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({
     ctx.textBaseline = 'middle';
     ctx.fillStyle = textSecondary;
     ctx.font = '700 14px "Bricolage Grotesque", "Be Vietnam Pro", system-ui, sans-serif';
-    ctx.fillText('ContribTracker', W - padX, footerY);
+    ctx.fillText('SteadyGrid', W - padX, footerY);
 
     ctx.restore();
   }, [data, metrics, range, cardTheme, privacyMode, caption, t]);
@@ -432,7 +432,7 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({
     const canvas = canvasRef.current;
     if (!canvas) return;
     const link = document.createElement('a');
-    link.download = `contrib-tracker-${range}-${today}.png`;
+    link.download = `steadygrid-${range}-${today}.png`;
     link.href = canvas.toDataURL('image/png');
     link.click();
     setDownloaded(true);
